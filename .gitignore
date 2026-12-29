@@ -1,0 +1,13 @@
+*.o
+/core/clove
+/core/clove-screen
+/screen/target/
+/CLAUDE-SECURITY-*/
+/server/
+/interop/
+/core/test
+/core/test.c
+/core/test.mk
+/screen/src/test.rs
+CLAUDE.md
+/.claude/

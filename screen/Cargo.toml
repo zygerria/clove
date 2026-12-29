@@ -1,0 +1,20 @@
+[package]
+name = "clove-screen"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+ratatui-core = { version = "=0.1.2", default-features = false, features = ["std"] }
+ratatui-crossterm = { version = "=0.1.2", default-features = false, features = ["crossterm_0_29"] }
+ratatui-widgets = { version = "=0.3.2", default-features = false, features = ["std"] }
+unicode-width = "=0.2.2"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

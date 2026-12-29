@@ -1,0 +1,22 @@
+clove
+copyright (c) 2026 the clove authors
+
+core/omemo.c and core/omemo.h are free software: you can redistribute them
+and/or modify them under the terms of the gnu affero general public license,
+version 3 only, as published by the free software foundation.
+the full text is in licenses/agpl-3.0.txt.
+
+everything else we wrote is free software: you can redistribute it and/or
+modify it under the terms of the gnu general public license as published by
+the free software foundation, either version 3 of the license, or (at your
+option) any later version. the full text is in licenses/gpl-3.0.txt.
+
+the finished clove program contains both, so as a whole it is under the gnu
+affero general public license, version 3 only.
+
+core/picomemo/ is not ours and keeps its own license, core/picomemo/LICENSE.
+every other outside thing we use is listed in NOTICE.md.
+
+this program is distributed in the hope that it will be useful, but without
+any warranty; without even the implied warranty of merchantability or fitness
+for a particular purpose. see the licenses for more details.

@@ -1,0 +1,127 @@
+# what clove can do
+
+everything it does, and what you should know before you rely on it. how to install and start it is in `README.md`, licenses are in `NOTICE.md`.
+
+## what works
+
+**chat**
+- post-quantum encryption between clove users, the older omemo 2 and 0.3 for others
+- every device must be verified, your own too. verifying shows at once, without a restart
+- fingerprints show as words, like "castle river north", easier to read aloud. tab shows the letters, for friends with another app or an older clove. typing takes both
+- private groups, replies, editing, reactions (`+` or `/react heart`), sent and seen marks, search, emoji by name
+- public groups too, but nothing in them is encrypted. `/join` says what you risk and doesn't go in, `/public` and a name does. it stays written in red at the top and where you type. no files, timers, edits, reactions or deleting there
+- messages written while offline are kept and sent later
+- the same for somebody you didn't verify yet: what you write waits and goes out by itself once you did. right click it, or `/unsend`, to take it back. in groups it is still not sent
+- delete a message for both sides: right click it, or `/unsend` for the last one
+- messages can disappear after a time you choose, `timer for new chats` in `/settings` does it by itself for everybody you verify from then on. saving them is off until you turn it on
+- blocking, muting, your own names for people, profile names and pictures
+- files, up to what the server allows. in post-quantum chats the server only sees a rounded up size. titles for links, off until you turn them on
+- click a file or `/view`: clove asks if you want to open it and says how. text and pictures open inside clove, music plays in the background (`/stop` ends it, needs ffmpeg and paplay), video, pdf and documents open in the program you have for them. programs and unknown files are only saved. `/files` lists it all
+- links lose the codes that can tell who shared them, like `si` from youtube or `utm_source`. clove says when it did that
+- invisible letters are taken out of names and of what you send or copy. they can make two names look the same, or mark a text to find out who passed it on
+- a file dragged into the window, or its path pasted, asks if you want to send it
+- a picture you opened also shows small in the chat. the other side sees its real name, the server doesn't
+- photos lose what is hidden in them before they are sent, like where and when they were taken. for jpg, png and webp. they still turn the right way up
+- somebody you don't know lands in `/requests` first, without a sound. accept, or block. accepting doesn't trust their device
+
+**servers**
+- i2p servers, over a private i2p connection
+- normal servers too, clove finds them through dns and uses tls from the start if they have it. it tells you before the first connection that such a server sees your ip address
+- or over tor, for the connection, files, link titles and looking up the server. without a running tor clove stays offline instead of going around it. a server's onion address works too: `clove login name@server address.onion`
+- if a server asks for a captcha, clove draws it when you sign up, sharp if ueberzugpp is installed
+- some servers only take the password itself (sasl plain). clove says so and asks when you add the account, and needs a valid certificate. an account that was added without that never sends it, even if the server asks for it later
+- a friend who adds you from another app shows up in `/requests`
+- `/create hikers` makes a group without knowing the name of the group server, `/join` works the same
+- when a server refuses a message or a friend request, clove shows the reason it gave. accounts on i2p and on normal servers usually can't reach each other, clove says so instead of trying forever
+
+**calls**
+- over i2p, or direct. a direct call sounds better but shows both ip addresses, so both sides have to say yes first
+- a call shows who it is and if it is over i2p or direct, with buttons to accept or decline. `ctrl+y` accepts, `ctrl+x` declines or hangs up, `ctrl+t` turns your microphone off
+- shows the time, how loud each side is and how much sound was lost
+- microphone and speakers can be chosen in `/settings`
+
+**the screen**
+- menus on `ctrl+o` and on a right click, most things can be clicked
+- pictures are sharp in kitty, ghostty, foot, wezterm, konsole, mlterm and contour, and on x11 with ueberzugpp. coloured blocks everywhere else, and always inside tmux
+- everybody has a coloured box with their first letter, or only their name if letter boxes are off. a profile picture takes its place at the top of a chat
+- your own look in `/settings`: main colour, letter boxes, frames, spacing, width of messages, where the chat list is and how wide, and the keys at the bottom
+- a mistyped command says which one you probably meant
+- buttons light up under the mouse. alt+1 to alt+9 are the chats, alt+0 is clove
+- two chats side by side, `alt+s` or `/split`. it needs a wide window
+- your own keys, like `/bind f5 /mute`. `/bind` lists them
+- drag over text to copy it
+- 14 themes in `/theme`, one uses the colours of your terminal
+- `hide when away` in `/settings` hides everything while you are in another window, for when you share your screen or somebody looks over your shoulder. your terminal has to tell clove about it, most do, tmux only with `focus-events on`
+- `ctrl+l` locks it until your passphrase is typed, `/settings` can do that by itself after some time. messages and calls still come in
+- `/second` sets a second passphrase. typed instead of the normal one, when clove starts or is locked, it deletes the account on this computer at once and clove looks like it was never used
+- passphrases show as asterisks while you type, `/settings` turns that off. off leaves an empty file, `account.quiet`, next to the account file, because clove can't read the settings before it has the passphrase
+
+**account**
+- signing up, logging in and bringing an account back are pages with fields when clove starts. a mistake is explained there and only the wrong part is asked again, esc goes back
+- `/address` copies your address
+- several accounts: `/account work` or `./clove as work`. each has its own file and passphrase
+- `/delete` deletes the account on the server and everything saved here, after asking for the passphrase
+- `./clove passphrase` changes the passphrase
+- a popup for new messages and calls while you look elsewhere, if notify-send and a notification program are installed. it only says "new message" or "incoming call", never who or what
+- `/find words` searches all your chats, `/close` takes one off the list until one of you writes
+- with saved messages, what you haven't read is still marked as new after a restart. without them, clove asks before you quit and lose it
+- `/backup` saves an encrypted copy in your home folder, `./clove restore file` brings it back. it opens with the passphrase you had when you made it
+- `./clove move` packs everything for another computer and deletes it here
+
+## not tested yet
+
+chat, groups, files and calls were used over real i2p. chat, files and a group were also used between two real normal servers, and over real tor with two accounts on one server, where calls over i2p worked too. messages and replies went both ways with another app, poezio, with omemo 0.3. a public group was used on one real normal server, with a plain xmpp program in it too. these were not:
+
+- phone apps, like monocles, on the other side
+- groups across two i2p servers
+- calls between two different normal servers, only on the same one
+- reactions and file names with another app
+- copying on wayland
+- sharp pictures in a real kitty, ghostty, foot, wezterm, konsole or contour, only decoded with another program
+- deleting a message in monocles from here, or the other way round
+
+## good to know
+
+- clove is new, and nobody outside checked its security yet.
+- a friend's app can announce two encryptions but only read one. clove uses the one their verified device last wrote with, so if they can't read your first message, let them write once.
+- some apps, like poezio, never say that a message arrived. then it stays at sent.
+- your server does know who you talk to and when. your profile name and picture are not encrypted either.
+- replies carry the quoted text, and between two people also a mark other apps understand. with omemo 0.3 that mark can't be encrypted, so the server sees which message you answer, not what it says. in groups there is only the quoted text.
+- with an account on a normal server, clove puts everybody you write to on your contact list there, because some servers throw away messages from people who aren't on it. clove never tells anybody if you are online, so other apps may show you as offline or as waiting for an answer. on i2p servers nothing is put on a list.
+- some public i2p servers can't reach each other. if a message to another server never arrives, try an account on the same server.
+- some servers only work through the router's shared proxy. clove says so when that happens, it means the connection can be linked to your other i2p traffic.
+- some normal servers suspend new accounts, or want more than a name, a password and a captcha. sign up on their website then.
+- deleting your account doesn't delete what others already got from you.
+- disappearing messages are deleted by the other person's program too, but nobody can stop a photo of the screen.
+- deleting for both sides only asks the other program. an app that can't do it, or doesn't want to, keeps the message. in groups only clove finds the right one. with the oldest encryption, omemo 0.3, the server can change which message is meant, the same goes for edits. a file you sent stays on the server, but without the message nobody new gets its key.
+- opening a file saves it to ~/Downloads first. a program that opens a document may load things from the internet with your real ip, so clove starts on "not now" there.
+- when several people write to somebody for the first time while they are offline, some can pick the same one-time key. between clove users that is fine: a used key is kept for ten minutes, longer until missed messages are fetched, and then deleted. only a first message that was stuck on its way for longer than that can't be read. whoever gets hold of the computer and the passphrase in that time could also read those first messages. with the older encryption the second first message is lost, and in a group with many people that isn't rare: "a message could not be read" shows up, clove repairs it by itself, and the next message arrives. send the first one again.
+- the size of a file is only hidden when everybody in the chat has post-quantum encryption, and not when the rounding would make it too big for the server. in other chats the server also sees the ending of its name, like jpg. another app with this encryption saves the file with some extra bytes at the end. pictures and films still open.
+- a message with more than 65536 letters is cut off on the screen.
+- a file for somebody you didn't verify yet goes to your server at once, encrypted, only the message with its key waits. servers delete old files, so if verifying takes weeks, send it again.
+- a backup comes back as a new device: your friends have to verify it again, and what was sent to you in between can't be read. that is on purpose, two copies of the same device would break the encryption. messages with a timer and unsent ones are not in it.
+- a moved account goes on exactly as before, but the file works once. don't copy it.
+- clove can't take hidden data out of heic photos, films or pdfs. it says so for heic and films, after that it sends them as they are.
+- with omemo 0.3 the mark that a message arrived is sent without encryption, the server knows that anyway. the mark that you read it isn't sent at all there.
+- somebody who can change your files can put an older copy of your account file back, clove doesn't notice that.
+- the time on a message is what the other person's program says, a changed one can lie about it.
+- in a public group everybody, now or later, can read and keep what you write, and so can your server and the one of the group. nobody is verified, a name proves nothing: names of others start with `~` there, so they don't look like your friends. some groups show your address to everybody, others only to their server and the people who run them, clove says which before you join. if that changes later, clove leaves and asks again. use a name that doesn't lead to you, and a separate account if it must not be linked to you.
+- clove doesn't fetch what was said in a public group while you were away.
+- a private group never turns into a public one by itself. if its server opens it, clove leaves and sends nothing. to join it as a public one, `/leave` it first.
+- in the saved history of a group, clove believes the group's server about who wrote a message.
+- saving a file doesn't work if ~/Downloads is on a fat or exfat drive.
+- a reaction is encrypted, but the server sees that something was sent. with omemo 0.3 it arrives as a normal text.
+- clove uses one account at a time, `/account` closes one and opens the other. their names are file names, anybody who can see your files can read them. using two at the same time, or one right after the other, can tell servers that they belong together.
+- `/stop`, and closing clove, stops the music of every clove that is open.
+- in two chats side by side, messages in the other one count as new until you go there.
+- the screen runs sealed off, without network or writing files. if somebody still broke into it, over a picture for example, they could do what you can type: verify a device or send a file.
+- the second passphrase only deletes this one account, here. it can't reach copies somebody already made, backups, files in ~/Downloads, your other accounts, or the account on the server. an ssd can keep old pieces of a file for a while, they are encrypted. in some countries deleting things when the police ask for them is a crime.
+- short links, like the ones from tiktok, can say who shared them in the address itself. clove can't see that. letters that only look alike, like a cyrillic a, stay too.
+- the timer for new chats only works for their messages once they verified you too.
+- nothing in a terminal can stop or notice a screenshot, not here and not on the other side. `hide when away` only helps while you are in another window.
+- locking keeps people away from the keyboard. it doesn't help against programs that already run as you. a call goes on while it is locked, with your microphone on.
+
+## could come next
+
+- typing notices, they show when you are active
+- several accounts online in one window

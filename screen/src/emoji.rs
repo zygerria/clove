@@ -1,0 +1,17 @@
+pub const EMOJI: &[(&str, &str)] = &[
+    ("smile", "😄"), ("grin", "😁"), ("joy", "😂"), ("rofl", "🤣"), ("wink", "😉"), ("blush", "😊"), ("happy", "🙂"), ("upside", "🙃"),
+    ("love", "😍"), ("kiss", "😘"), ("tongue", "😜"), ("cool", "😎"), ("nerd", "🤓"), ("think", "🤔"), ("shush", "🤫"), ("hug", "🤗"),
+    ("neutral", "😐"), ("unamused", "😒"), ("eyeroll", "🙄"), ("smirk", "😏"), ("relieved", "😌"), ("sleepy", "😴"), ("sick", "🤢"), ("mask", "😷"),
+    ("sad", "😞"), ("cry", "😢"), ("sob", "😭"), ("angry", "😠"), ("rage", "😡"), ("scream", "😱"), ("shock", "😮"), ("flushed", "😳"),
+    ("sweat", "😅"), ("nervous", "😬"), ("dizzy", "😵"), ("mindblown", "🤯"), ("party", "🥳"), ("pleading", "🥺"), ("salute", "🫡"), ("melt", "🫠"),
+    ("clown", "🤡"), ("ghost", "👻"), ("skull", "💀"), ("alien", "👽"), ("robot", "🤖"), ("devil", "😈"), ("poop", "💩"), ("cat", "🐱"),
+    ("dog", "🐶"), ("fox", "🦊"), ("frog", "🐸"), ("monkey", "🙈"), ("penguin", "🐧"), ("crab", "🦀"), ("bug", "🐛"), ("snake", "🐍"),
+    ("yes", "👍"), ("no", "👎"), ("ok", "👌"), ("wave", "👋"), ("clap", "👏"), ("pray", "🙏"), ("muscle", "💪"), ("fist", "👊"),
+    ("handshake", "🤝"), ("shrug", "🤷"), ("facepalm", "🤦"), ("eyes", "👀"), ("brain", "🧠"), ("point", "👉"), ("cross", "🤞"), ("raise", "🙌"),
+    ("heart", "❤"), ("blue heart", "💙"), ("green heart", "💚"), ("purple heart", "💜"), ("black heart", "🖤"), ("broken heart", "💔"), ("sparkles", "✨"), ("star", "🌟"),
+    ("fire", "🔥"), ("boom", "💥"), ("hundred", "💯"), ("tada", "🎉"), ("gift", "🎁"), ("cake", "🎂"), ("christmas", "🎄"), ("trophy", "🏆"),
+    ("rocket", "🚀"), ("bulb", "💡"), ("lock", "🔒"), ("key", "🔑"), ("phone", "📞"), ("mic", "🎤"), ("music", "🎵"), ("game", "🎮"),
+    ("computer", "💻"), ("book", "📖"), ("money", "💰"), ("clock", "⏰"), ("check", "✅"), ("wrong", "❌"), ("question", "❓"), ("warning", "🚨"),
+    ("coffee", "☕"), ("tea", "🍵"), ("beer", "🍺"), ("pizza", "🍕"), ("burger", "🍔"), ("cookie", "🍪"), ("apple", "🍎"), ("clover", "🍀"),
+    ("sun", "🌞"), ("moon", "🌙"), ("rain", "🌧"), ("snow", "⛄"), ("rainbow", "🌈"), ("flower", "🌸"), ("tree", "🌳"), ("earth", "🌍"),
+];

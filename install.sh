@@ -56,7 +56,7 @@ make -s -C core clove clove-screen
 mkdir -p "$into"
 install -m 755 core/clove core/clove-screen "$into"
 echo "clove is installed in $into"
-command -v i2pd >/dev/null || echo "you still need i2p: install i2pd and start it"
+command -v i2pd >/dev/null || echo "for i2p servers and calls over i2p, also install i2pd and start it. a normal server works without it"
 case ":$PATH:" in
 *":$into:"*) echo "type clove to start it" ;;
 *) echo "type $into/clove to start it" ;;

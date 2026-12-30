@@ -1,28 +1,36 @@
 <p align="center"><img src="docs/logo.svg" width="96" alt=""></p>
 <h1 align="center">clove</h1>
-<p align="center">a chat app that lives in your terminal. encrypted messages and voice calls, over i2p or the normal internet.</p>
+<p align="center">private xmpp chat and voice calls in your terminal, over i2p, tor or clearnet.<br>no phone number, no company in the middle.</p>
+<p align="center"><a href="#install">install</a> · <a href="#your-first-chat">your first chat</a> · <a href="#before-you-rely-on-it">before you rely on it</a></p>
 
-![a chat in clove, with a picture and reactions](docs/chat.png)
+![clove: a chat with a picture, an incoming call, and a look through the themes](docs/demo.gif)
 
-clove speaks xmpp, so you pick a server you like and write to friends there or on other servers. if yours is on [i2p](https://i2pd.website), it never learns your ip address. a normal server does, unless you turn on tor.
+<p align="center"><sub>the real program with made-up friends. pictures are this sharp in terminals like kitty and foot, or on x11 with ueberzugpp. elsewhere they are blocks of colour.</sub></p>
 
-what you write, send and say is encrypted on your computer before it goes anywhere. between two clove users that encryption is post-quantum, which means it is made to hold up against the computers people are still trying to build. the one exception is public groups. nothing in them is encrypted, and clove tells you so before you go in.
+## why clove
 
-you also decide who gets your messages. your friend reads you six words, you type them, and from then on clove trusts that device. it never does that by itself, not even for a second computer of your own.
+xmpp is a great idea that can feel like homework. in many apps a call can show your ip address to the other side, and some turn calls off once you use tor. many trust a friend's new device by themselves, because the careful way means comparing long rows of letters and numbers. and the terminal clients we know can't call at all.
 
-## what you can do with it
+clove does it differently. calls go over [i2p](https://i2pd.website), so neither of you sees the other's ip address, unless you both agree to a direct one. no device is trusted until you say so, not even your own second computer. and checking a friend is easy: they read you six words, you type them, done.
 
-- write to one person or a private group, with replies, edits, reactions and search
-- call somebody, over i2p, or directly if you are both fine with showing your ip address
-- send files, and see pictures right in the chat. jpg, png and webp photos lose the place and time hidden in them first
-- let messages disappear after a while. clove saves none of them anyway, unless you ask it to
-- lock it when you get up. a second passphrase deletes the account from your computer, for the day you need that
-- talk to friends who use another xmpp app with omemo
-- use the mouse, or never touch it. there are 14 themes, your own keys, and room for two chats side by side
+- **your friends can keep their app.** you pick a server you like and write to anybody whose app has omemo.
+- **it is encrypted before it leaves your computer.** between two clove users that is post-quantum, made to hold up against computers people are still trying to build.
+- **it forgets.** no message is saved unless you ask for it, and a second passphrase deletes the account from your computer, for the day you need that.
 
-the part of clove that draws text and pictures from other people runs sealed off. it has no network and can't write files, so a bad picture has a hard time doing any harm.
+![an incoming call in clove, over i2p](docs/call.png)
 
-![a voice call in clove](docs/call.png)
+## what else is in it
+
+- private groups, replies, edits, reactions, search and messages that disappear after a while
+- files, and pictures right in the chat. jpg, png and webp photos lose the place and time hidden in them first
+- public groups too. they are the one thing that isn't encrypted, and clove tells you so before you go in
+- a lock for when you get up, and two chats side by side when there is room
+- the mouse for nearly everything, or your own keys if you never want to touch it
+- a sealed off screen: the part that draws text and pictures from other people has no network and can't write files, so a bad picture has a hard time doing any harm
+
+and 14 themes. one of them uses the colours your terminal already has.
+
+![six of the themes in clove](docs/themes.png)
 
 ## install
 

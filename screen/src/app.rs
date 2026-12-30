@@ -338,6 +338,7 @@ pub struct App<W: Write = UnixStream> {
     pub pictures: HashMap<String, Vec<u8>>,
     pub pixels: Option<File>,
     pub spot: Option<Rect>,
+    pub ring: Option<Rect>,
     pub rows: (Rect, usize, u16),
     pub buttons: Vec<(Rect, String)>,
     pub seen: (Rect, Vec<(usize, Range<usize>)>),
@@ -463,6 +464,7 @@ impl<W: Write> App<W> {
             pictures: HashMap::new(),
             pixels: None,
             spot: None,
+            ring: None,
             rows: (Rect::ZERO, 0, 1),
             buttons: Vec::new(),
             seen: (Rect::ZERO, Vec::new()),
@@ -595,12 +597,17 @@ impl<W: Write> App<W> {
         self.drawn.0 = (0, 0);
     }
 
+    fn caller(&self) -> Option<(&String, Rect)> {
+        Some((&self.call.as_ref()?.who, self.ring?))
+    }
+
     fn sketch(&mut self, way: Way) {
         let big = self.view.as_ref().and_then(|v| Some((v.name.clone(), v.image.clone()?)));
         let who = if self.page.is_some() { &self.me } else { &self.chats[self.at].name };
         let who = big.as_ref().map_or(who, |b| &b.0).clone();
         let mut all: Vec<(String, Rect)> = self.spot.map(|r| (who.clone(), r)).into_iter().collect();
         all.extend(self.arts.iter().map(|a| (format!("\x01{}", a.1), a.0)));
+        all.extend(self.caller().map(|(who, r)| (format!("\x02{who}"), r)));
         let want = (self.cell, self.theme, all);
         if want == self.drawn || (want.2.is_empty() && self.drawn.2.is_empty()) {
             return;
@@ -614,7 +621,9 @@ impl<W: Write> App<W> {
         let face = |who: &str| RgbImage::from_raw(picture::SHOWN, picture::SHOWN, self.pictures.get(who)?.clone());
         for (key, r) in &want.2 {
             let link = key.strip_prefix('\x01').and_then(|n| n.parse::<u64>().ok());
+            let caller = key.strip_prefix('\x02');
             let image = match (link, &big) {
+                _ if caller.is_some() => caller.and_then(face),
                 (Some(n), _) => self.chats.iter().flat_map(|c| &c.lines).find(|l| l.link == n).and_then(|l| l.fine.clone()),
                 (_, Some(b)) => Some(b.1.clone()),
                 _ => face(key),
@@ -630,10 +639,11 @@ impl<W: Write> App<W> {
         if let Some(way) = self.way {
             return self.sketch(way);
         }
-        let big = self.view.as_ref().and_then(|v| Some((&v.name, v.image.as_ref()?)));
+        let caller = self.caller();
+        let big = self.view.as_ref().filter(|_| caller.is_none()).and_then(|v| Some((&v.name, v.image.as_ref()?)));
         let who = if self.page.is_some() { &self.me } else { &self.chats[self.at].name };
-        let who = big.map_or(who, |b| b.0);
-        let want = self.spot.map(|r| (who.clone(), r));
+        let who = caller.map_or(big.map_or(who, |b| b.0), |c| c.0);
+        let want = self.ring.or(self.spot).map(|r| (who.clone(), r));
         if want == self.shown {
             return;
         }

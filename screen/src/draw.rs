@@ -771,7 +771,9 @@ fn ringing<W: Write>(f: &mut Frame, app: &mut App<W>, all: Rect) {
     inside = Rect { x: inside.x + 1, y: inside.y + tall as u16, width: inside.width.saturating_sub(2), height: inside.height.saturating_sub(tall as u16) };
     let mut last = Rect { y: inside.bottom().saturating_sub(1), height: inside.height.min(1), ..inside };
     let half = Rect { y: inside.bottom().saturating_sub(3), width: inside.width.saturating_sub(1) / 2, height: 3, ..inside };
-    if inside.height > PICTURE.1 && inside.width > PICTURE.0 + 20 && face(f, app, &c.who, Rect { width: PICTURE.0, height: PICTURE.1, ..inside }) {
+    let spot = Rect { width: PICTURE.0, height: PICTURE.1, ..inside };
+    if inside.height > PICTURE.1 && inside.width > PICTURE.0 + 20 && face(f, app, &c.who, spot) {
+        app.ring = sharp(app, &c.who).then_some(spot);
         inside.x += PICTURE.0 + 2;
         inside.width -= PICTURE.0 + 2;
     }
@@ -849,12 +851,15 @@ fn risky(line: &str) -> bool {
 fn header<W: Write>(f: &mut Frame, app: &App<W>, area: Rect, who: &str, name: &str, state: Vec<Span>, lit: bool) -> Option<Rect> {
     let t = &look(app);
     let spot = Rect { width: PICTURE.0, height: PICTURE.1, ..area };
-    let real = app.option("pictures") == "on" && app.pictures.contains_key(who);
     let used = if face(f, app, who, spot) { PICTURE.0 + 2 } else { 1 };
     let text = Rect { x: area.x + used, width: area.width.saturating_sub(used), height: 3, ..area };
     let lines = vec![name.to_string().fg(if lit { t.accent } else { t.text }).bold().into(), who.to_string().fg(t.dim).into(), Line::from(state)];
     f.render_widget(Paragraph::new(lines), text);
-    (real && app.sharp()).then_some(spot)
+    sharp(app, who).then_some(spot)
+}
+
+fn sharp<W: Write>(app: &App<W>, who: &str) -> bool {
+    app.option("pictures") == "on" && app.pictures.contains_key(who) && app.sharp()
 }
 
 fn face<W: Write>(f: &mut Frame, app: &App<W>, who: &str, spot: Rect) -> bool {
@@ -1270,6 +1275,7 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
     let t = &look(app);
     let area = f.area();
     f.buffer_mut().set_style(area, Style::new().fg(t.text).bg(t.back));
+    app.ring = None;
     if app.hidden() {
         (app.rows, app.seen, app.other, app.spot) = ((Rect::ZERO, 0, 1), Default::default(), Rect::ZERO, None);
         app.buttons.clear();

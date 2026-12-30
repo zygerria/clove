@@ -43,7 +43,7 @@ everything it does, and what you should know before you rely on it. how to insta
 **the screen**
 - menus on `ctrl+o` and on a right click, most things can be clicked
 - pictures are sharp in kitty, ghostty, foot, wezterm, konsole, mlterm and contour, and on x11 with ueberzugpp. coloured blocks everywhere else, and always inside tmux
-- everybody has a coloured box with their first letter, or only their name if letter boxes are off. a profile picture takes its place at the top of a chat
+- everybody has a coloured box with their first letter, or only their name if letter boxes are off. a profile picture takes its place at the top of a chat and when they call
 - your own look in `/settings`: main colour, letter boxes, frames, spacing, width of messages, where the chat list is and how wide, and the keys at the bottom
 - a mistyped command says which one you probably meant
 - buttons light up under the mouse. alt+1 to alt+9 are the chats, alt+0 is clove

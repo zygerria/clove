@@ -74,9 +74,9 @@ some extras are nice to have: ueberzugpp for sharp pictures on x11, xclip or wl-
 ## your first chat
 
 1. start clove. it asks if you want a new account or already have one, and for a passphrase. remember that one, nobody can reset it. not every server lets you sign up, and connecting can take a minute.
-2. click "copy my address" and send it to your friend. they do the same.
-3. click "start a chat" and type their address.
-4. click "verify" at the top of the chat. your friend reads you their six words, in person or on the phone, and you type them. then you swap.
+2. click "copy my address". with your keys in it, a friend with clove, monocles, conversations or monal has you verified from the start. everybody else gets only the address. they do the same for you.
+3. click "start a chat" and paste what they gave you. if it has keys, clove asks if you got it from them directly. only say yes if it came in person or over another app you trust.
+4. no keys in it? click "verify" at the top of the chat. your friend reads you their six words, in person or on the phone, and you type them. then you swap.
 
 you can write before that, also while your friend is offline. it goes out encrypted, but until you compared the words, their server could slip in a device of its own and read along. if that is too risky for you, set `new people` in `/settings` to wait until verified. if you get lost, `/help` shows every key and command, and `clove help` what you can type behind `clove`.
 

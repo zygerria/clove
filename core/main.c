@@ -999,7 +999,7 @@ static void
 trim(void)
 {
 	static const char *const keep[] = { "name", "domain", "host", "pass", "plain", "route", "stun",
-		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "room/",
+		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "room/",
 		"open/", "log/",
 		"pq/key/", "o2/key/", "o0/key/" };
 	const char *k = NULL, *next;
@@ -1991,6 +1991,28 @@ trust(const char *who, const char *print, int on)
 		printf("g\t%s\t%d\n", who, omemo_known(who));
 }
 
+void
+ui_known(const char *chat)
+{
+	start(chat);
+	if (screen_on)
+		printf("g\t%s\t1\n", chat);
+}
+
+static void
+give(void)
+{
+	char *s = omemo_link();
+
+	if (!screen_on)
+		puts(s);
+	else
+		puts(screen_run(copier, NULL, s) ? "copied with your keys, give it to them in "
+		    "person or over another app" : "could not copy, "
+		    "that needs xclip, or wl-clipboard on wayland");
+	free(s);
+}
+
 static int
 arm(char *word)
 {
@@ -2126,6 +2148,13 @@ command(void)
 		omemo_keys(who);
 	else if (!strncmp(line, "/verify ", 8) && rest)
 		trust(who, rest, 1);
+	else if (!strcmp(line, "/link"))
+		give();
+	else if (!strncmp(line, "/pair ", 6) && rest) {
+		if (!omemo_mine(who))
+			allow(who);
+		omemo_pair(who, rest);
+	}
 	else if (!strncmp(line, "/unverify ", 10) && rest)
 		trust(who, rest, 0);
 	else if (!strncmp(line, "/block ", 7) || !strncmp(line, "/unblock ", 9))
@@ -2195,7 +2224,7 @@ command(void)
 	    (!file_preview(who, rest) && !omemo_send(who, rest))))
 		puts("use: name@server message, /keys name@server, "
 		    "/verify name@server fingerprint, /unverify name@server "
-		    "fingerprint, /forget fingerprint, /block name@server, "
+		    "fingerprint, /link, /pair name@server keys, /forget fingerprint, /block name@server, "
 		    "/unblock name@server, /timer name@server 1 week, /seen on, /seen off, /seen name@server, "
 		    "/create group@server, /join group@server, /public group@server name, "
 		    "/leave group@server, "

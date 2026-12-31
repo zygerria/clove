@@ -18,12 +18,12 @@ pub const HOME: &str = "clove";
 const WAITS: &str = "waits until you verify them";
 
 pub const COMMANDS: &[(&str, usize, &str)] = &[
-    ("/open", 0, "name@server: start or show a chat"),
+    ("/open", 0, "name@server: start or show a chat. the link of a friend works too"),
     ("/verify", 2, "see their devices, compare one and trust it"),
     ("/unverify", 2, "fingerprint: stop trusting a device"),
     ("/keys", 1, "see their devices, or your own"),
     ("/name", 0, "what to call this person, only you see it"),
-    ("/address", 0, "copy your own address, to give it to people"),
+    ("/address", 0, "copy your own address, with or without your keys"),
     ("/settings", 0, "your name, picture, colours and privacy"),
     ("/nick", 0, "the name others see for you"),
     ("/forget", 0, "fingerprint: remove an old device of yours"),
@@ -399,7 +399,27 @@ fn real(path: &str) -> String {
 }
 
 fn address(s: &str) -> bool {
-    s.split_once('@').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !s.contains('/'))
+    s.split_once('@').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !a.contains(':') && !s.contains('/'))
+}
+
+fn unescape(s: &str) -> Option<String> {
+    let (raw, mut out, mut i) = (s.as_bytes(), Vec::new(), 0);
+    while i < raw.len() {
+        let code = (raw[i] == b'%').then(|| s.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(code.unwrap_or(raw[i]));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).ok()
+}
+
+fn invite(s: &str) -> Option<(String, String, bool)> {
+    let rest = s.get(..5).filter(|p| p.eq_ignore_ascii_case("xmpp:")).map(|_| &s[5..])?;
+    let (who, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let who = unescape(who.trim_start_matches('/'))?;
+    let who = who.split('/').next().unwrap_or("").to_lowercase();
+    let fine = address(&who) && who.bytes().all(|c| c.is_ascii_graphic());
+    let keys: Vec<&str> = query.split(';').filter(|p| p.starts_with("omemo-") && p.bytes().all(|c| c.is_ascii_graphic())).collect();
+    fine.then(|| (who, keys.join(";"), query.split(';').any(|p| p == "join")))
 }
 
 fn apart(a: &[u8], b: &[u8]) -> usize {
@@ -426,13 +446,7 @@ fn meant(cmd: &str) -> Option<&'static str> {
 fn dropped(s: &str) -> Option<String> {
     let s = s.trim();
     let path = if let Some(url) = s.strip_prefix("file://") {
-        let (raw, mut out, mut i) = (url.as_bytes(), Vec::new(), 0);
-        while i < raw.len() {
-            let code = (raw[i] == b'%').then(|| url.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
-            out.push(code.unwrap_or(raw[i]));
-            i += if code.is_some() { 3 } else { 1 };
-        }
-        String::from_utf8(out).ok()?
+        unescape(url)?
     } else if let Some(inner) = s.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
         inner.into()
     } else if std::path::Path::new(s).is_file() {
@@ -1406,7 +1420,7 @@ impl<W: Write> App<W> {
                     None => format!("{} {}", chat.name, line.replace('\n', "\x0b")),
                 };
                 self.tell(&s);
-            } else if address(&line) && !line.contains(char::is_whitespace) {
+            } else if (address(&line) || invite(&line).is_some()) && !line.contains(char::is_whitespace) {
                 self.run(&format!("/open {line}"));
             } else {
                 self.say("nobody gets this, it is not a chat. choose one on the list, or type the address of a friend, like name@server");
@@ -1434,7 +1448,13 @@ impl<W: Write> App<W> {
                 self.closed.push(c);
             }
             "/close" => self.say("open a chat with one person first, a group has /leave"),
-            "/address" => self.tell(&format!("/copy {}", self.me)),
+            "/address" if rest == "only" => self.tell(&format!("/copy {}", self.me)),
+            "/address" if rest == "keys" => self.tell("/link"),
+            "/address" => {
+                let about = "with keys, for clove, monocles, conversations and monal:\nwhoever opens it has you verified from the start\n\nwithout, for gajim, dino, websites and everything else:\nthey compare your words or fingerprint later".into();
+                let list = vec![item("address and keys", "", "/address keys"), item("only the address", "", "/address only")];
+                self.sheet = Some(Sheet { title: "copy your address".into(), ask: "which app does your friend use?".into(), about, at: 0, list });
+            }
             "/help" => {
                 let (keys, vim) = KEYS.split_at(KEYS.iter().position(|k| k.0 == "esc").unwrap_or(0));
                 let show = |k: &(&'static str, &'static str)| item(k.0, k.1, "");
@@ -1577,6 +1597,21 @@ impl<W: Write> App<W> {
                     _ => self.say("use: /picture file, with a png, jpeg or webp picture"),
                 }
             }
+            "/open" if invite(first).is_some() => {
+                let Some((who, keys, group)) = invite(first) else { return };
+                if group {
+                    return self.say(&format!("that is a group: /join {who}"));
+                }
+                if who != self.me {
+                    self.run(&format!("/open {who}"));
+                }
+                if !keys.is_empty() {
+                    let ask = format!("did {} give you this link directly?", if who == self.me { "your other device" } else { &who });
+                    let about = "in person, or over another app you trust. then clove trusts the\nkeys in it. a server that carried it could have put in its own".into();
+                    let list = vec![item("yes, trust them", "", format!("pair {who} {keys}")), item("not sure", "", "keep")];
+                    self.sheet = Some(Sheet { title: "keys in the link".into(), ask, about, at: 1, list });
+                }
+            }
             "/open" if address(first) => {
                 let at = self.open(&first.to_lowercase(), false);
                 self.go(at);
@@ -1587,7 +1622,7 @@ impl<W: Write> App<W> {
                     });
                 }
             }
-            "/open" => self.say("use: /open name@server"),
+            "/open" => self.say("use: /open name@server, or a link that starts with xmpp:"),
             _ => {
                 let given = rest.split(' ').filter(|w| !w.is_empty()).count();
                 let here = needs > 0 && self.at > 0 && (given < needs || !address(first));
@@ -1793,7 +1828,9 @@ impl<W: Write> App<W> {
                 }
             }
             _ => {
-                if let Some(n) = line.strip_prefix("view ") {
+                if let Some(s) = line.strip_prefix("pair ") {
+                    self.tell(&format!("/pair {s}"));
+                } else if let Some(n) = line.strip_prefix("view ") {
                     self.tell(&format!("/view {n}"));
                 } else if let Some(n) = line.strip_prefix("save ") {
                     self.tell(&format!("/get {n}"));

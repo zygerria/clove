@@ -59,7 +59,7 @@ everything it does, and what you should know before you rely on it. how to insta
 
 **account**
 - signing up, logging in and bringing an account back are pages with fields when clove starts. a mistake is explained there and only the wrong part is asked again, esc goes back
-- `/address` copies your address
+- `/address` copies your address, alone or as a link with the keys of your verified devices, for clove, monocles, conversations and monal. `/open` takes such a link from them, and from gajim and dino, and verifies the friend with it, after asking if you got it from them directly
 - several accounts: `/account work` or `./clove as work`. each has its own file and passphrase
 - `/delete` deletes the account on the server and everything saved here, after asking for the passphrase
 - `./clove passphrase` changes the passphrase
@@ -86,6 +86,8 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - clove is new, and nobody outside checked its security yet.
 - until you verify somebody, their server could give clove a device of its own and read what you write to them, files too. somebody who only listens can't. so verify before you write something that matters, or let new people wait in `/settings`.
 - some normal servers refuse messages from people you didn't accept yet. then your first message waits, clove says so, and it goes out again once they accept you.
+- a link with keys is only as safe as the way it came. whoever carries it could swap the keys, so give it in person or over another app you trust. gajim and dino open it, but don't read the keys, friends there compare them by hand.
+- a link from clove holds the post-quantum and the older key. if a friend has a post-quantum device and their link only the older key, nothing goes out until you verify the post-quantum one.
 - people clove already knew before it could do that, and those you stopped trusting, still get nothing until you verify them.
 - edits, deleting, reactions and timers from somebody are ignored until you verified them. their side does the same with yours. a stranger learns nothing, not even that a message arrived, before you accept them.
 - a friend's app can announce two encryptions but only read one. clove uses the one their verified device last wrote with, so if they can't read your first message, let them write once.

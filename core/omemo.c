@@ -1092,7 +1092,7 @@ judged(const char *jid)
 	const char *s = NULL;
 	int k;
 
-	if (*store_text(about("wait", jid)))
+	if (*store_text(about("wait", jid)) || *store_text(about("pair", jid)))
 		return 1;
 	for (k = 0; k < KINDS && !s; k++) {
 		snprintf(prefix, sizeof prefix, "%s", keyname(k, jid, ""));
@@ -1153,6 +1153,20 @@ readable(int k, char *out, const char *print, const uchar *pin)
 }
 
 static int
+paired(const char *jid, const char *hex)
+{
+	const char *s = store_text(about("pair", jid));
+	size_t n = strlen(hex), len;
+
+	for (; *s; s += len + (s[len] == ' ')) {
+		len = strcspn(s, " ");
+		if (len == n && !strncmp(s, hex, n))
+			return 1;
+	}
+	return 0;
+}
+
+static int
 crowded(int k, const char *jid)
 {
 	char prefix[NAME];
@@ -1209,6 +1223,7 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 	size_t more = k == QUANTUM ? PIN : 0;
 	uchar buf[1 + PIN] = { strcmp(jid, me) && !judged(jid) ? 't' : 'u' };
 	char hex[129], line[256];
+	int shown, was = 1;
 
 	if ((*old && strcmp(old, print)) || (key && more && memcmp(key + 1, pin, PIN))) {
 		ui_note(jid, "a device's keys changed, someone may be in the middle");
@@ -1223,10 +1238,16 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 	if (!key) {
 		if (more)
 			memcpy(buf + 1, pin, PIN);
+		shown = readable(k, hex, print, pin);
+		if (shown && paired(jid, hex)) {
+			*buf = 'v';
+			was = omemo_known(jid);
+		}
 		store_put(keyname(k, jid, print), buf, 1 + more);
-		if (readable(k, hex, print, pin)) {
+		if (shown) {
 			snprintf(line, sizeof line, "new device%s, %s: %s",
-			    k ? " (not post-quantum)" : "", *buf == 't' &&
+			    k ? " (not post-quantum)" : "", *buf == 'v' ?
+			    "verified, its keys are the ones in the link" : *buf == 't' &&
 			    strcmp(store_text("people"), "wait until verified") ?
 			    "not verified yet" : "it gets nothing until you verify it", hex);
 			ui_note(jid, line);
@@ -1235,6 +1256,10 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 	if (!*old) {
 		put(path(k, "dev", jid, id), print);
 		trim(k);
+	}
+	if (!was) {
+		ui_known(jid);
+		omemo_release(jid);
 	}
 	return 1;
 }
@@ -2142,8 +2167,10 @@ hold(struct letter *l)
 		ui_held(l->to, l->box);
 	l->told = 1;
 	if (!o)
-		ui_note(l->to, "this waits and goes out by itself once you verify them, "
-		    "/verify shows how");
+		ui_note(l->to, *store_text(about("pair", l->to)) ? "none of their devices has "
+		    "the keys from the link you opened, so this waits. ask them for a new "
+		    "link, or compare the words: /verify" : "this waits and goes out by "
+		    "itself once you verify them, /verify shows how");
 }
 
 static void
@@ -4125,8 +4152,11 @@ omemo_handle(struct node *n)
 		for (k = 0; k < KINDS; k++)
 			if (!strcmp(node_attr(c, "node"), lists[k]) && c->child &&
 			    bare(from, *node_attr(n, "from") ? node_attr(n, "from") : me) &&
-			    (!strcmp(from, me) || *devices(k, from)))
+			    (!strcmp(from, me) || *devices(k, from))) {
 				listed(k, from, c, 0);
+				if (*store_text(about("pair", from)))
+					kick(from);
+			}
 		return;
 	}
 	if ((c = node_get(n, CARBONS " sent")) ||
@@ -4282,6 +4312,7 @@ omemo_forget(const char *wanted)
 		ui_note(me, "none of your other devices has these keys");
 		return;
 	}
+	store_put(about("pair", me), "", 0);
 	leaving = 0;
 	for (k = 0; k < KINDS; k++) {
 		ids = xml = (struct buf){ 0 };
@@ -4362,6 +4393,8 @@ omemo_verify(const char *who, const char *wanted, int trust)
 		return;
 	}
 	harden(jid);
+	if (!trust)
+		store_put(about("pair", jid), "", 0);
 	if (save())
 		ui_note(jid, !trust ? "no longer verified" : !strcmp(jid, me) ?
 		    "verified" : "verified, it gets your messages now. "
@@ -4371,4 +4404,151 @@ omemo_verify(const char *who, const char *wanted, int trust)
 	for (k = 0; k < KINDS; k++)
 		if (matched & 1 << k)
 			ready(k, jid);
+}
+
+static void
+linked(struct buf *b, int k, uint32_t id, const char *print, const uchar *pin)
+{
+	uchar ik[33];
+	char hex[129], half[65];
+	int i;
+
+	if (!readable(k, hex, print, pin))
+		return;
+	str(b, strchr((char *)b->p, '?') ? ";" : "?");
+	if (k == QUANTUM) {
+		EVP_DecodeBlock(ik, (const uchar *)print, 44);
+		for (i = 0; i < 32; i++)
+			sprintf(half + 2 * i, "%02x", ik[i + 1]);
+		str(b, "omemo-pq-sid-");
+		num(b, id);
+		str(b, "=");
+		str(b, half);
+		str(b, ";omemo-pq-hfp-");
+	} else {
+		str(b, "omemo-sid-");
+	}
+	num(b, id);
+	str(b, "=");
+	str(b, hex);
+}
+
+char *
+omemo_link(void)
+{
+	static const int which[] = { OLD, QUANTUM };
+	struct classic_bundle o;
+	struct buf b = { 0 };
+	uchar ik[33] = { 5 };
+	char print[45], c[4];
+	const char *s, *l;
+	const uchar *key;
+	uint32_t id;
+	int i, k;
+
+	str(&b, "xmpp:");
+	for (s = me; *s; s++) {
+		snprintf(c, sizeof c, strchr("%?;#&=", *s) ? "%%%02X" : "%c", *s);
+		str(&b, c);
+	}
+	lib[OLD]->bundle(&o);
+	memcpy(ik + 1, o.ik, 32);
+	fingerprint(print, ik);
+	linked(&b, OLD, self, print, NULL);
+	fingerprint(print, store_get("pq/ikpub", NULL));
+	linked(&b, QUANTUM, self, print, store_get("pq/pqpub", NULL));
+	for (i = 0; i < 2; i++)
+		for (k = which[i], l = devices(k, me); *l; ) {
+			l = device(l, &id);
+			if (id == self || !verified(k, me, id))
+				continue;
+			snprintf(print, sizeof print, "%s", store_text(path(k, "dev", me, id)));
+			key = store_get(keyname(k, me, print), NULL);
+			linked(&b, k, id, print, key + 1);
+		}
+	return (char *)b.p;
+}
+
+static int
+wellformed(char *out, const char *s, const char *all)
+{
+	static const struct {
+		const char *name;
+		size_t len;
+	} kinds[] = { { "omemo-sid-", 64 }, { "omemo-pq-hfp-", 128 } };
+	char tag[32];
+	size_t i, n, d;
+
+	for (i = 0; i < 2; i++) {
+		n = strlen(kinds[i].name);
+		if (strncmp(s, kinds[i].name, n))
+			continue;
+		s += n;
+		d = strspn(s, "0123456789");
+		if (!d || d > 10 || s[d] != '=')
+			return 0;
+		snprintf(tag, sizeof tag, "sid-%.*s=", (int)d, s);
+		s += d + 1;
+		n = strspn(s, "0123456789abcdefABCDEF");
+		if (!strstr(all, tag) || n != kinds[i].len || (s[n] && s[n] != ';'))
+			return 0;
+		for (d = 0; d < n; d++)
+			out[d] = s[d] >= 'A' && s[d] <= 'F' ? s[d] + 32 : s[d];
+		out[n] = 0;
+		return 1;
+	}
+	return 0;
+}
+
+void
+omemo_pair(const char *who, const char *keys)
+{
+	char jid[JID + 1], prefix[NAME], found[NAME], hex[129];
+	struct buf b = { 0 };
+	uchar key[1 + PIN];
+	const char *s;
+	const void *p;
+	size_t n;
+	int k, total = 0, hits = 0, was;
+
+	if (!bare(jid, who) || !strchr(jid, '@') || room(jid))
+		return;
+	for (s = keys; *s; s += *s == ';') {
+		if (total < TRIES && wellformed(hex, s, keys)) {
+			str(&b, total++ ? " " : "");
+			str(&b, hex);
+		}
+		s += strcspn(s, ";");
+	}
+	if (!total) {
+		ui_note(jid, "clove found no keys in this link that it can check");
+		return;
+	}
+	was = omemo_known(jid);
+	put(about("pair", jid), (char *)b.p);
+	wipe(&b);
+	for (k = 0; k < KINDS; k++) {
+		snprintf(prefix, sizeof prefix, "%s", keyname(k, jid, ""));
+		for (s = NULL; (s = store_next(prefix, s)); ) {
+			p = store_get(s, &n);
+			memcpy(key, p, n);
+			if (!readable(k, hex, s + strlen(prefix), key + 1) || !paired(jid, hex))
+				continue;
+			*key = 'v';
+			hits++;
+			snprintf(found, sizeof found, "%s", s);
+			store_put(found, key, n);
+			s = found;
+		}
+	}
+	harden(jid);
+	if (!save())
+		return;
+	ui_note(jid, hits ? !strcmp(jid, me) ? "verified with the link" : "verified with the "
+	    "link. they have to verify you too" : "only devices with the keys from the link get verified, "
+	    "clove looks them up now");
+	if (!was && omemo_known(jid))
+		ui_known(jid);
+	omemo_release(jid);
+	strcpy(wanted, route(jid) == WAIT ? jid : "");
 }

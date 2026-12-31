@@ -83,6 +83,7 @@ if we ever ship these inside a download, their license texts have to go with it.
 | ejabberd, `mod_block_strangers.erl`, `mod_roster.erl`, `ejabberd_captcha.erl`, `mod_register.erl` | gpl-2.0-or-later | read to find when a server throws away messages from people who are not contacts, and how it asks for a captcha |
 | profanity, `connection.c` | gpl-3.0-or-later | read for comparison |
 | conversations, <https://gultsch.de/trust.html>, and how gajim, dino, monal and profanity do it | see each project | somebody new gets messages before they are verified, and only verified devices do after the first one is |
+| conversations, monal, gajim, dino and monocles chat, how they write and read links with fingerprints | see each project | the format of the link from `/address` and what `/open` takes |
 | picomemo example client, 2024 mierenhoop | isc | read for comparison |
 
 ## specs we follow
@@ -90,13 +91,13 @@ if we ever ship these inside a download, their license texts have to go with it.
 | what | author |
 |---|---|
 | proto-xep omemo-pqxdh 0.0.16, from <https://codeberg.org/monocles/monocles_chat> | arne-brün vogelsang |
-| xeps 0030, 0045, 0060, 0077, 0084, 0158, 0163, 0172, 0184, 0191, 0198, 0199, 0203, 0221, 0231, 0249, 0280, 0308, 0313, 0333, 0334, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
+| xeps 0030, 0045, 0060, 0077, 0084, 0147, 0158, 0163, 0172, 0184, 0191, 0198, 0199, 0203, 0221, 0231, 0249, 0280, 0308, 0313, 0333, 0334, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
 | concord, <https://github.com/chojs23/concord>: a face next to each message and few frames. no code was used | chojs23 |
 | kitty's graphics protocol, <https://sw.kovidgoyal.net/kitty/graphics-protocol/> | kovid goyal |
 | sixel graphics, from the vt330/vt340 programmer reference | digital equipment corporation |
 | exif 2.3 (only which way up a photo goes), jpeg, png, webp container | cipa and jeita, itu, w3c, google |
 | tor's socks extensions: a name and password of its own for each way through tor | the tor project |
-| rfcs 1928, 1929, 2782, 5389, 5802, 6120, 6121, 7301, 7677 | ietf |
+| rfcs 1928, 1929, 2782, 5122, 5389, 5802, 6120, 6121, 7301, 7677 | ietf |
 | padmé padding, as described in the monocles spec | its authors, see the spec |
 
 don't copy from kage or axc (gpl-3.0-only) into the gpl-3.0-or-later files.

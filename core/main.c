@@ -38,7 +38,7 @@ struct login {
 static const char *const options[] = { "theme", "notify", "pictures", "previews",
 	"seen", "history", "nick", "microphone", "speakers", "lock",
 	"asterisks", "binds", "accent", "letters", "frames", "spacing", "text",
-	"list", "width", "hints", "hide", "fade", "tor" };
+	"list", "width", "hints", "hide", "people", "fade", "tor" };
 static const struct {
 	const char *name;
 	long days;
@@ -1358,8 +1358,11 @@ wants(struct node *n)
 			omemo_refused(who, n, "your friend request did not arrive");
 		return;
 	}
-	if (!stranger(who))
+	if (!stranger(who)) {
+		omemo_release(who);
+		omemo_tick();
 		return;
+	}
 	if (screen_on)
 		printf("?\t%s\t1\n", who);
 	ui_note(who, "added you and wants to chat, /accept lets them");
@@ -1500,6 +1503,13 @@ ui_waiting(const char *chat, unsigned long box, const char *text)
 	}
 	clean(text);
 	putchar('\n');
+}
+
+void
+ui_held(const char *chat, unsigned long box)
+{
+	if (screen_on)
+		printf("=\t%s\t%lu\n", chat, box);
 }
 
 void
@@ -1646,7 +1656,7 @@ contacts(const char *addr)
 {
 	size_t j;
 	static const char *const from[] = { "room/", "pq/key/", "o2/key/", "o0/key/" };
-	char key[32];
+	char key[256];
 	const char *k = NULL, *s;
 	int i;
 
@@ -1663,6 +1673,9 @@ contacts(const char *addr)
 			s = k + strlen(from[i]);
 			if (!i || *store_text(k) == 'v')
 				printf("c\t%.*s\t%d\n", (int)strcspn(s, "/"), s, i ? 0 : omemo_room(s));
+			else if (*store_text(k) == 't' && snprintf(key, sizeof key, "ok/%.*s",
+			    (int)strcspn(s, "/"), s) < (int)sizeof key && *store_text(key))
+				printf("c\t%s\t0\ng\t%s\t0\n", key + 3, key + 3);
 		}
 	while ((k = store_next("name/", k)))
 		printf("a\t%s\t%s\n", k + 5, store_text(k));
@@ -1792,6 +1805,8 @@ set(const char *key, const char *value)
 		picture_nick(value);
 	else if (!strcmp(key, "asterisks"))
 		hush();
+	else if (!strcmp(key, "people"))
+		omemo_release(NULL);
 	else if (!strcmp(key, "tor") && tunnel() && !net_i2p(store_text("host"))) {
 		file_stop();
 		xmpp_hangup();

@@ -977,7 +977,7 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
     let new = format!("your address is {}, your friends need it to write to you", app.me);
     let how = [
         "1  start a chat with the address of a friend, like name@server",
-        "2  verify each other: read each other six words, in person or on the phone. what you write waits until then",
+        "2  verify each other: read each other six words, in person or on the phone. until then their server could be reading along",
         "3  write, call and send files. ctrl+o shows what you can do, everywhere",
     ];
     let new: Vec<Line> = wrap(&new, wide).into_iter().map(|r| new[r].to_string().into()).collect();

@@ -82,6 +82,7 @@ if we ever ship these inside a download, their license texts have to go with it.
 | simplex chat, its app store page and release notes | agpl-3.0 | the ideas of a second passphrase that deletes everything, and of a timer for new chats. no code was read |
 | ejabberd, `mod_block_strangers.erl`, `mod_roster.erl`, `ejabberd_captcha.erl`, `mod_register.erl` | gpl-2.0-or-later | read to find when a server throws away messages from people who are not contacts, and how it asks for a captcha |
 | profanity, `connection.c` | gpl-3.0-or-later | read for comparison |
+| conversations, <https://gultsch.de/trust.html>, and how gajim, dino, monal and profanity do it | see each project | somebody new gets messages before they are verified, and only verified devices do after the first one is |
 | picomemo example client, 2024 mierenhoop | isc | read for comparison |
 
 ## specs we follow

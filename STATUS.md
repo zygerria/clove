@@ -6,12 +6,13 @@ everything it does, and what you should know before you rely on it. how to insta
 
 **chat**
 - post-quantum encryption between clove users, the older omemo 2 and 0.3 for others
-- every device must be verified, your own too. verifying shows at once, without a restart
+- somebody new gets your messages right away, encrypted, also while they are offline. clove says that you didn't verify them yet. the moment you verify one of their devices, only verified ones get anything. `new people` in `/settings` makes everything wait until then
+- your own other devices, private groups and calls always need a verified device. verifying shows at once, without a restart
 - fingerprints show as words, like "castle river north", easier to read aloud. tab shows the letters, for friends with another app or an older clove. typing takes both
 - private groups, replies, editing, reactions (`+` or `/react heart`), sent and seen marks, search, emoji by name
 - public groups too, but nothing in them is encrypted. `/join` says what you risk and doesn't go in, `/public` and a name does. it stays written in red at the top and where you type. no files, timers, edits, reactions or deleting there
 - messages written while offline are kept and sent later
-- the same for somebody you didn't verify yet: what you write waits and goes out by itself once you did. right click it, or `/unsend`, to take it back. in groups it is still not sent
+- the same with `new people` on wait: what you write goes out by itself once you verified them. right click it, or `/unsend`, to take it back. in groups it is still not sent
 - delete a message for both sides: right click it, or `/unsend` for the last one
 - messages can disappear after a time you choose, `timer for new chats` in `/settings` does it by itself for everybody you verify from then on. saving them is off until you turn it on
 - blocking, muting, your own names for people, profile names and pictures
@@ -83,6 +84,10 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 ## good to know
 
 - clove is new, and nobody outside checked its security yet.
+- until you verify somebody, their server could give clove a device of its own and read what you write to them, files too. somebody who only listens can't. so verify before you write something that matters, or let new people wait in `/settings`.
+- some normal servers refuse messages from people you didn't accept yet. then your first message waits, clove says so, and it goes out again once they accept you.
+- people clove already knew before it could do that, and those you stopped trusting, still get nothing until you verify them.
+- edits, deleting, reactions and timers from somebody are ignored until you verified them. their side does the same with yours. a stranger learns nothing, not even that a message arrived, before you accept them.
 - a friend's app can announce two encryptions but only read one. clove uses the one their verified device last wrote with, so if they can't read your first message, let them write once.
 - some apps, like poezio, never say that a message arrived. then it stays at sent.
 - your server does know who you talk to and when. your profile name and picture are not encrypted either.
@@ -98,7 +103,7 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - when several people write to somebody for the first time while they are offline, some can pick the same one-time key. between clove users that is fine: a used key is kept for ten minutes, longer until missed messages are fetched, and then deleted. only a first message that was stuck on its way for longer than that can't be read. whoever gets hold of the computer and the passphrase in that time could also read those first messages. with the older encryption the second first message is lost, and in a group with many people that isn't rare: "a message could not be read" shows up, clove repairs it by itself, and the next message arrives. send the first one again.
 - the size of a file is only hidden when everybody in the chat has post-quantum encryption, and not when the rounding would make it too big for the server. in other chats the server also sees the ending of its name, like jpg. another app with this encryption saves the file with some extra bytes at the end. pictures and films still open.
 - a message with more than 65536 letters is cut off on the screen.
-- a file for somebody you didn't verify yet goes to your server at once, encrypted, only the message with its key waits. servers delete old files, so if verifying takes weeks, send it again.
+- with `new people` on wait, a file for somebody you didn't verify yet goes to your server at once, encrypted, only the message with its key waits. servers delete old files, so if verifying takes weeks, send it again.
 - a backup comes back as a new device: your friends have to verify it again, and what was sent to you in between can't be read. that is on purpose, two copies of the same device would break the encryption. messages with a timer and unsent ones are not in it.
 - a moved account goes on exactly as before, but the file works once. don't copy it.
 - clove can't take hidden data out of heic photos, films or pdfs. it says so for heic and films, after that it sends them as they are.

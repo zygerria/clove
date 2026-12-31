@@ -95,6 +95,7 @@ pub const SETTINGS: &[(&str, &str, &[&str], &str)] = &[
     ("lock", "lock by itself", &["off", "5 minutes", "15 minutes", "1 hour"], "after that long without typing, not during a call. ctrl+l or /lock does it right away. your passphrase opens it again"),
     ("tor", "tor", &["off", "on"], "hides your ip address from servers that are not on i2p: the connection, files and link titles all go through it. tor has to be running, without it nothing is sent. direct calls and links you open still show your ip address"),
     ("hide", "hide when away", &["off", "on"], "hides everything while you are in another window, also who is calling. it can't stop a screenshot while you are in clove, no program can"),
+    ("people", "new people", &["write right away", "wait until verified"], "right away: somebody you didn't verify yet gets your messages too, also while they are offline. they are encrypted, but until you verify them their server could be reading along. waiting sends them nothing before that. your own devices, private groups and calls always have to be verified"),
     ("fade", "timer for new chats", &["off", "1 hour", "1 day", "1 week", "1 month"], "messages with people you verify from now on disappear that long after they are read. /timer changes it for one chat. groups and chats you already have stay as they are"),
     ("asterisks", "show asterisks", &["on", "off"], "one for each letter of a passphrase, when clove starts and when it is locked. off shows nothing, so nobody sees how long it is"),
     ("passphrase", "passphrase", &[], "to change it, close clove and type: clove passphrase. this screen never gets to see it"),
@@ -1119,7 +1120,12 @@ impl<W: Write> App<W> {
                         mine: true,
                         ..Default::default()
                     }, false);
-                    self.waits(chat);
+                }
+            }
+            ["=", chat, letter] => {
+                let at = self.open(chat, false);
+                if let Some(old) = self.letter(at, letter.parse().unwrap_or(0)) {
+                    old.state = WAITS.into();
                 }
             }
             ["x", chat, letter] => {
@@ -1575,7 +1581,10 @@ impl<W: Write> App<W> {
                 let at = self.open(&first.to_lowercase(), false);
                 self.go(at);
                 if self.chats[at].lines.is_empty() && !self.known.contains(&self.chats[at].name) {
-                    self.say("write already if you like, it goes out once you made sure it is really them: /verify shows their devices, compare one and trust it");
+                    self.say(match self.option("people") {
+                        "write right away" => "write right away if you like. it is encrypted, but until you made sure it is really them, their server could be reading along: /verify shows their devices, compare one and trust it",
+                        _ => "write already if you like, it goes out once you made sure it is really them: /verify shows their devices, compare one and trust it",
+                    });
                 }
             }
             "/open" => self.say("use: /open name@server"),

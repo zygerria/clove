@@ -11,6 +11,7 @@ enum { UI_MINE = 1, UI_UNVERIFIED = 2, UI_CLASSIC = 4, UI_OLD = 8,
 void ui_message(const char *chat, const char *who, unsigned long number,
     int flags, const char *text);
 void ui_waiting(const char *chat, unsigned long box, const char *text);
+void ui_held(const char *chat, unsigned long box);
 void ui_state(const char *chat, unsigned long number, const char *state);
 void ui_key(const char *chat, const char *state, int classic, const char *print);
 void ui_note(const char *chat, const char *text);
@@ -47,6 +48,7 @@ char *omemo_presence(void);
 int omemo_disco(struct node *n);
 void omemo_keys(const char *who);
 void omemo_verify(const char *who, const char *print, int trust);
+void omemo_release(const char *who);
 void omemo_forget(const char *print);
 void omemo_seen(const char *who);
 void omemo_group(const char *what, const char *where, const char *who);

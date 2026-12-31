@@ -78,14 +78,16 @@ struct ask {
 
 struct sent {
 	char id[40], to[JID + 1];
-	unsigned long number, box;
+	unsigned long number, box, letter;
 	int kind, state;
+	char *text;
 };
 
 struct chat {
 	struct chat *next;
 	char jid[JID + 1], *id;
-	int kind, unverified;
+	int kind, unverified, blind;
+	uint32_t sid;
 };
 
 struct target {
@@ -96,7 +98,7 @@ struct target {
 struct letter {
 	struct letter *next;
 	unsigned long box, turn;
-	int told, late;
+	int told, late, shut;
 	char to[JID + 1], *text;
 };
 
@@ -158,6 +160,7 @@ static time_t started, wiped;
 static void kick(const char *jid);
 static void expire(void);
 static int hybrid(const char *jid);
+static const char *reason(struct node *n);
 static void unpack(void);
 static void catchup(struct room *r);
 
@@ -1066,6 +1069,65 @@ verified(int k, const char *jid, uint32_t id)
 }
 
 static int
+reaches(int k, const char *jid, uint32_t id)
+{
+	const char *print = store_text(path(k, "dev", jid, id));
+
+	return verified(k, jid, id) || (*print && strcmp(jid, me) &&
+	    *store_text(keyname(k, jid, print)) == 't' &&
+	    strcmp(store_text("people"), "wait until verified"));
+}
+
+static int
+friend(int k, const char *jid, uint32_t id)
+{
+	return verified(k, jid, id) || (reaches(k, jid, id) &&
+	    *store_text(about("ok", jid)));
+}
+
+static int
+judged(const char *jid)
+{
+	char prefix[NAME];
+	const char *s = NULL;
+	int k;
+
+	if (*store_text(about("wait", jid)))
+		return 1;
+	for (k = 0; k < KINDS && !s; k++) {
+		snprintf(prefix, sizeof prefix, "%s", keyname(k, jid, ""));
+		while ((s = store_next(prefix, s)) && *store_text(s) == 't')
+			;
+	}
+	return s != NULL;
+}
+
+static void
+harden(const char *jid)
+{
+	char prefix[NAME], found[NAME];
+	uchar key[1 + PIN];
+	const char *s = NULL;
+	const void *p;
+	size_t n;
+	int k;
+
+	for (k = 0; k < KINDS; k++) {
+		snprintf(prefix, sizeof prefix, "%s", keyname(k, jid, ""));
+		while ((s = store_next(prefix, s))) {
+			if (*store_text(s) != 't')
+				continue;
+			p = store_get(s, &n);
+			memcpy(key, p, n);
+			*key = 'u';
+			snprintf(found, sizeof found, "%s", s);
+			store_put(found, key, n);
+			s = found;
+		}
+	}
+}
+
+static int
 readable(int k, char *out, const char *print, const uchar *pin)
 {
 	uchar ik[33];
@@ -1128,7 +1190,8 @@ trim(int k)
 		end = strrchr(who, '/');
 		id = strtoul(end + 1, NULL, 10);
 		snprintf(jid, sizeof jid, "%.*s", (int)(end - who), who);
-		if (!strcmp(jid, me) || verified(k, jid, id) || n++)
+		if (!strcmp(jid, me) || verified(k, jid, id) ||
+		    *store_text(about("ok", jid)) || n++)
 			continue;
 		strcpy(first, jid);
 		oldest = id;
@@ -1144,7 +1207,7 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 	const char *old = store_text(path(k, "dev", jid, id));
 	const uchar *key = store_get(keyname(k, jid, print), NULL);
 	size_t more = k == QUANTUM ? PIN : 0;
-	uchar buf[1 + PIN] = "u";
+	uchar buf[1 + PIN] = { strcmp(jid, me) && !judged(jid) ? 't' : 'u' };
 	char hex[129], line[256];
 
 	if ((*old && strcmp(old, print)) || (key && more && memcmp(key + 1, pin, PIN))) {
@@ -1162,8 +1225,10 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 			memcpy(buf + 1, pin, PIN);
 		store_put(keyname(k, jid, print), buf, 1 + more);
 		if (readable(k, hex, print, pin)) {
-			snprintf(line, sizeof line, "new device%s, it gets nothing until "
-			    "you verify it: %s", k ? " (not post-quantum)" : "", hex);
+			snprintf(line, sizeof line, "new device%s, %s: %s",
+			    k ? " (not post-quantum)" : "", *buf == 't' &&
+			    strcmp(store_text("people"), "wait until verified") ?
+			    "not verified yet" : "it gets nothing until you verify it", hex);
 			ui_note(jid, line);
 		}
 	}
@@ -1557,11 +1622,21 @@ classical(int k, const struct target *who, size_t total, struct buf *plain,
 	return reached;
 }
 
+static void
+unkeep(struct sent *s)
+{
+	if (s->text)
+		OPENSSL_cleanse(s->text, strlen(s->text));
+	free(s->text);
+	s->text = NULL;
+}
+
 static struct sent *
 number_sent(int k, const char *to, const char *id)
 {
 	struct sent *s = &sent[++numbered % RECENT];
 
+	unkeep(s);
 	snprintf(s->id, sizeof s->id, "%s", id);
 	snprintf(s->to, sizeof s->to, "%s", to);
 	s->number = numbered;
@@ -1737,7 +1812,7 @@ transmit(int k, const char *to, const char *body, const char *extra, uint32_t on
 			else
 				l = device(l, &id);
 			if (total < TARGETS && (id != self || strcmp(jid, me))) {
-				if (verified(k, jid, id) &&
+				if ((r ? verified(k, jid, id) : reaches(k, jid, id)) &&
 				    store_get(path(k, "session", jid, id), NULL)) {
 					who[total].jid = jid;
 					who[total++].id = id;
@@ -1788,6 +1863,9 @@ transmit(int k, const char *to, const char *body, const char *extra, uint32_t on
 			ui_note(to, "unverified devices don't get your messages, "
 			    "/verify shows them");
 	}
+	if (body && !r && !omemo_known(to) && !chat_with(to)->blind++)
+		ui_note(to, "this is encrypted, but you didn't verify them yet, so their "
+		    "server could be reading along. /verify when you can");
 	wipe(&left);
 	if (k == OLD && body)
 		str(&plain, body);
@@ -1841,7 +1919,7 @@ omemo_signal(const char *to, const char *extra)
 {
 	char jid[JID + 1];
 
-	return bare(jid, to) && strcmp(jid, me) && !room(jid) &&
+	return bare(jid, to) && strcmp(jid, me) && !room(jid) && omemo_known(jid) &&
 	    transmit(hybrid(jid) ? QUANTUM : TWO, jid, NULL, extra, 0);
 }
 
@@ -1856,7 +1934,7 @@ early(int k, const char *jid, uint32_t id)
 {
 	struct ask *a = find(k, jid, id);
 
-	return unused(k, jid, id) && verified(k, jid, id) &&
+	return unused(k, jid, id) && reaches(k, jid, id) &&
 	    (a ? a->pending || a->turn < since : since > 0);
 }
 
@@ -1908,12 +1986,12 @@ person(const char *jid)
 	if (waiting)
 		return WAIT;
 	if (sscanf(store_text(about("heard", jid)), "%d %lu", &k, &last) == 2 &&
-	    (k == TWO || k == OLD) && verified(k, jid, last))
+	    (k == TWO || k == OLD) && reaches(k, jid, last))
 		return k;
 	for (k = TWO; k < KINDS; k++)
 		for (l = devices(k, jid); *l; ) {
 			l = device(l, &id);
-			if (verified(k, jid, id))
+			if (reaches(k, jid, id))
 				return k;
 		}
 	return *devices(TWO, jid) ? TWO : OLD;
@@ -2029,7 +2107,7 @@ doubted(int k, const char *jid)
 
 	for (l = devices(k, jid); *l; ) {
 		l = device(l, &id);
-		if (verified(k, jid, id))
+		if (reaches(k, jid, id))
 			return 0;
 		found |= *store_text(path(k, "dev", jid, id)) != 0;
 	}
@@ -2045,7 +2123,7 @@ failed(int k, const char *jid)
 
 	for (l = devices(k, jid); *l; ) {
 		l = device(l, &id);
-		if (verified(k, jid, id) && store_get(path(k, "session", jid, id), NULL))
+		if (reaches(k, jid, id) && store_get(path(k, "session", jid, id), NULL))
 			return 0;
 	}
 	for (a = asks; a && (!a->bad || a->kind != k || strcmp(a->jid, jid)); a = a->next)
@@ -2060,6 +2138,8 @@ hold(struct letter *l)
 
 	for (o = letters; o && (!o->told || strcmp(o->to, l->to)); o = o->next)
 		;
+	if (!l->told)
+		ui_held(l->to, l->box);
 	l->told = 1;
 	if (!o)
 		ui_note(l->to, "this waits and goes out by itself once you verify them, "
@@ -2074,7 +2154,7 @@ kick(const char *jid)
 
 	for (p = &letters; (l = *p); ) {
 		since = l->turn;
-		if ((!all && strcmp(l->to, jid) && !room(l->to)) ||
+		if (l->shut || (!all && strcmp(l->to, jid) && !room(l->to)) ||
 		    sent[(numbered + 1) % RECENT].box || (k = route(l->to)) == WAIT) {
 			p = &l->next;
 			continue;
@@ -2103,6 +2183,9 @@ kick(const char *jid)
 			unbox(l->box);
 		} else if (!room(l->to)) {
 			sent[numbered % RECENT].box = l->box;
+			sent[numbered % RECENT].letter = l->box;
+			if (!omemo_known(l->to))
+				sent[numbered % RECENT].text = strdup(l->text);
 		}
 		*p = l->next;
 		OPENSSL_cleanse(l->text, strlen(l->text));
@@ -2329,20 +2412,15 @@ forgetroom(struct room *r)
 	free(r);
 }
 
-int
-omemo_send(const char *to, const char *body)
+static struct letter *
+keep(const char *to, const char *body)
 {
 	struct letter *l;
 	struct buf b = { 0 };
-	char key[32], jid[JID + 1];
+	char key[32];
 
-	if (bare(jid, to) && room(jid) && room(jid)->offered) {
-		ui_note(jid, "not sent, you are not in this public group. to join it: /public "
-		    "and a name");
-		return 1;
-	}
 	if (!(l = post(to, body, boxed + 1)))
-		return 0;
+		return NULL;
 	sprintf(key, "out/%lu", ++boxed);
 	str(&b, l->to);
 	str(&b, "\n");
@@ -2351,6 +2429,37 @@ omemo_send(const char *to, const char *body)
 	wipe(&b);
 	if (!save())
 		ui_note(l->to, "this message will be lost if you quit now");
+	return l;
+}
+
+static int
+walled(struct sent *s, struct node *m)
+{
+	struct letter *l;
+
+	if (!s->text || strcmp(reason(m), "policy-violation") || !(l = keep(s->to, s->text)))
+		return 0;
+	unkeep(s);
+	l->shut = l->told = 1;
+	ui_waiting(s->to, s->letter, NULL);
+	ui_note(s->to, "their server refuses messages from people they didn't accept yet. "
+	    "this waits and goes out again once they accept you");
+	return 1;
+}
+
+int
+omemo_send(const char *to, const char *body)
+{
+	struct letter *l;
+	char jid[JID + 1];
+
+	if (bare(jid, to) && room(jid) && room(jid)->offered) {
+		ui_note(jid, "not sent, you are not in this public group. to join it: /public "
+		    "and a name");
+		return 1;
+	}
+	if (!(l = keep(to, body)))
+		return 0;
 	if (room(l->to) && room(l->to)->state != IN)
 		ui_note(l->to, "you are not in the group right now, kept until you are");
 	kick(l->to);
@@ -2371,11 +2480,14 @@ unpack(void)
 			continue;
 		}
 		*text++ = 0;
+		if (!*store_text("pq/blind"))
+			put(about("wait", s), "1");
 		if (post(s, text, strtoul(k + 4, NULL, 10)) && (room(s) || omemo_known(s)))
 			ui_note(s, "sending a message left from last time");
 		OPENSSL_cleanse(text, strlen(text));
 		free(s);
 	}
+	put("pq/blind", "1");
 }
 
 void
@@ -2974,7 +3086,7 @@ heal(int k, const char *jid, uint32_t id)
 {
 	struct ask *a;
 
-	if (!verified(k, jid, id) || ((a = find(k, jid, id)) && a->healed))
+	if (!friend(k, jid, id) || ((a = find(k, jid, id)) && a->healed))
 		return;
 	if ((a = renew(k, jid, id)))
 		a->heal = a->healed = 1;
@@ -3163,7 +3275,7 @@ mark(int k, const char *from, const char *id, int state)
 }
 
 static void
-respond(int k, const char *to, const char *tag, const char *id)
+respond(int k, const char *to, uint32_t sid, const char *tag, const char *id)
 {
 	char *safe = xmpp_escape(id);
 	struct buf b = { 0 };
@@ -3171,7 +3283,7 @@ respond(int k, const char *to, const char *tag, const char *id)
 	str(&b, tag);
 	str(&b, safe);
 	str(&b, "'/>");
-	transmit(k, to, NULL, (char *)b.p, 0);
+	transmit(k, to, NULL, (char *)b.p, *devices(k, to) ? 0 : sid);
 	wipe(&b);
 	free(safe);
 }
@@ -3186,7 +3298,7 @@ omemo_seen(const char *who)
 	    !(c = chat_with(jid))->id)
 		return;
 	if (c->kind != OLD)
-		respond(c->kind, jid, "<displayed xmlns='" MARKERS "' id='", c->id);
+		respond(c->kind, jid, c->sid, "<displayed xmlns='" MARKERS "' id='", c->id);
 	free(c->id);
 	c->id = NULL;
 }
@@ -3275,7 +3387,8 @@ deliver(int k, const char *from, const char *to, uint32_t sid, struct node *m,
     struct node *content, const char *body, int answer)
 {
 	const char *id = node_attr(m, "id"), *place = strcmp(to, me) ? to : from;
-	int mine = !strcmp(from, me), ok = verified(k, from, sid), want;
+	int mine = !strcmp(from, me), ok = verified(k, from, sid), want,
+	    friendly = friend(k, from, sid);
 	static unsigned long nameless;
 	char spare[40];
 	struct room *r = room(to);
@@ -3288,12 +3401,12 @@ deliver(int k, const char *from, const char *to, uint32_t sid, struct node *m,
 	c = k == OLD ? NULL : node_get(content, ORIGIN);
 	if (*node_attr(c, "id"))
 		id = node_attr(c, "id");
-	for (c = content && ok && !mine && !r ? content->child : NULL; c; c = c->next)
+	for (c = content && friendly && !mine && !r ? content->child : NULL; c; c = c->next)
 		if (!strcmp(c->name, RECEIPTS " received"))
 			mark(k, from, node_attr(c, "id"), DELIVERED);
 		else if (!strcmp(c->name, MARKERS " displayed"))
 			mark(k, from, node_attr(c, "id"), SEEN);
-		else if (!strcmp(c->name, CALL)) {
+		else if (ok && !strcmp(c->name, CALL)) {
 			at = when(node_attr(node_get(content->up, SCE " time"), "stamp"));
 			if (labs((long)(time(NULL) - at)) <= STALE)
 				call_heard(from, sid, c);
@@ -3330,7 +3443,7 @@ deliver(int k, const char *from, const char *to, uint32_t sid, struct node *m,
 		if (strcmp(store_text(about("heard", from)), spare))
 			put(about("heard", from), spare);
 	}
-	want = body && ok && !mine && !r && *id && strlen(id) < NAME;
+	want = body && friendly && !mine && !r && *id && strlen(id) < NAME;
 	if (body && !(want && twice(from, id, body))) {
 		snprintf(spare, sizeof spare, "none%lx-%lx", (unsigned long)time(NULL), ++nameless);
 		omemo_id = *id && strlen(id) < NAME && !strpbrk(id, "\t\n\v") ? id : spare;
@@ -3349,11 +3462,12 @@ deliver(int k, const char *from, const char *to, uint32_t sid, struct node *m,
 		free(chat->id);
 		chat->id = strdup(id);
 		chat->kind = k;
+		chat->sid = sid;
 	}
 	want = want && node_get(m, RECEIPTS " request");
 	if (want)
-		respond(k, from, "<received xmlns='" RECEIPTS "' id='", id);
-	if (answer && (!want || k == OLD))
+		respond(k, from, sid, "<received xmlns='" RECEIPTS "' id='", id);
+	if (answer && friendly && (!want || k == OLD))
 		transmit(k, from, NULL, NULL, sid);
 	wipe(&file);
 	publish(k);
@@ -4044,7 +4158,8 @@ omemo_handle(struct node *n)
 			return;
 		snprintf(bounced, sizeof bounced, "%s", node_attr(m, "id"));
 		for (s = sent; s < sent + RECENT; s++)
-			if (s->state && !strcmp(s->id, bounced) && !strcmp(s->to, from))
+			if (!strcmp(s->id, bounced) && !strcmp(s->to, from) &&
+			    (s->state || walled(s, m)))
 				return;
 		omemo_refused(from, m, "a message did not arrive");
 		return;
@@ -4202,10 +4317,22 @@ omemo_forget(const char *wanted)
 }
 
 void
+omemo_release(const char *who)
+{
+	struct letter *l;
+
+	for (l = letters, turns++; l; l = l->next)
+		if (!who || !strcmp(l->to, who)) {
+			l->turn = turns;
+			l->told = l->shut = 0;
+			eager = 1;
+		}
+}
+
+void
 omemo_verify(const char *who, const char *wanted, int trust)
 {
 	char jid[JID + 1], prefix[NAME], print[129], given[129], found[NAME];
-	struct letter *l;
 	uchar key[1 + PIN];
 	const char *s = NULL;
 	const void *p;
@@ -4234,16 +4361,13 @@ omemo_verify(const char *who, const char *wanted, int trust)
 		ui_note(jid, "these keys do not match any known device");
 		return;
 	}
+	harden(jid);
 	if (save())
 		ui_note(jid, !trust ? "no longer verified" : !strcmp(jid, me) ?
 		    "verified" : "verified, it gets your messages now. "
 		    "they have to verify you too");
-	for (l = letters, turns++; trust && l; l = l->next)
-		if (!strcmp(l->to, jid)) {
-			l->turn = turns;
-			l->told = 0;
-			eager = 1;
-		}
+	if (trust)
+		omemo_release(jid);
 	for (k = 0; k < KINDS; k++)
 		if (matched & 1 << k)
 			ready(k, jid);

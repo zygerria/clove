@@ -78,7 +78,7 @@ some extras are nice to have: ueberzugpp for sharp pictures on x11, xclip or wl-
 3. click "start a chat" and type their address.
 4. click "verify" at the top of the chat. your friend reads you their six words, in person or on the phone, and you type them. then you swap.
 
-you can start writing before that. it waits, and goes out once you verified them. if you get lost, `/help` shows every key and command, and `clove help` what you can type behind `clove`.
+you can write before that, also while your friend is offline. it goes out encrypted, but until you compared the words, their server could slip in a device of its own and read along. if that is too risky for you, set `new people` in `/settings` to wait until verified. if you get lost, `/help` shows every key and command, and `clove help` what you can type behind `clove`.
 
 ## before you rely on it
 

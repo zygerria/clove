@@ -79,8 +79,7 @@ everything it does, and what you should know before you rely on it. how to insta
 
 chat, groups, files and calls were used over real i2p. chat, files and a group were also used between two real normal servers, and over real tor with two accounts on one server, where calls over i2p worked too. messages and replies went both ways with another app, poezio, with omemo 0.3. a public group was used on one real normal server, with a plain xmpp program in it too. these were not:
 
-- phone apps, like monocles, on the other side. with converse in a browser, messages were tried in both directions, encrypted and not
-- a status, `/share` and profiles with another app
+- phone apps, like monocles, on the other side. with converse in a browser, messages were tried in both directions, encrypted and not, and it showed a status after `/share`, a profile and a picture
 - groups across two i2p servers
 - calls between two different normal servers, only on the same one
 - reactions and file names with another app

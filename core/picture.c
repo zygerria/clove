@@ -11,10 +11,10 @@
 #define META "urn:xmpp:avatar:metadata"
 #define NICK "http://jabber.org/protocol/nick"
 #define CARD "vcard-temp"
-#define OPEN "<publish-options><x xmlns='jabber:x:data' type='submit'>" \
-	"<field var='FORM_TYPE' type='hidden'><value>" PUBSUB "#publish-options" \
-	"</value></field><field var='pubsub#access_model'><value>open</value>" \
-	"</field></x></publish-options>"
+#define SEEN(type) "<x xmlns='jabber:x:data' type='submit'>" \
+	"<field var='FORM_TYPE' type='hidden'><value>" PUBSUB type "</value></field>" \
+	"<field var='pubsub#access_model'><value>open</value></field></x>"
+#define OPEN "<publish-options>" SEEN("#publish-options") "</publish-options>"
 
 enum { ASKS = 16, HASH = 41, FIELDS = 4, LINE = 300 };
 
@@ -270,20 +270,30 @@ picture_handle(struct node *n)
 	}
 }
 
+static void
+unlock(const char *node)
+{
+	xmpp_stanza("<iq type='set' id='picopen'><pubsub xmlns='" PUBSUB "#owner'>"
+	    "<configure node='%s'>" SEEN("#node_config") "</configure></pubsub></iq>", node);
+}
+
 void
 picture_set(const unsigned char *image, size_t len)
 {
 	char hash[HASH], *s;
 
 	if (!len) {
+		unlock(META);
 		xmpp_stanza("<iq type='set' id='picset'><pubsub xmlns='" PUBSUB "'>"
 		    "<publish node='" META "'><item><metadata xmlns='" META "'/></item>"
-		    "</publish></pubsub></iq>");
+		    "</publish>" OPEN "</pubsub></iq>");
 		return;
 	}
 	if (len > PICTURE || !digest(hash, image, len) || !(s = malloc(len / 3 * 4 + 5)))
 		return;
 	EVP_EncodeBlock((unsigned char *)s, image, len);
+	unlock(DATA);
+	unlock(META);
 	xmpp_stanza("<iq type='set' id='picdata'><pubsub xmlns='" PUBSUB "'>"
 	    "<publish node='" DATA "'><item id='%s'><data xmlns='" DATA "'>%s</data>"
 	    "</item></publish>" OPEN "</pubsub></iq>", hash, s);
@@ -299,6 +309,7 @@ picture_nick(const char *nick)
 {
 	char *s = xmpp_escape(nick);
 
+	unlock(NICK);
 	xmpp_stanza("<iq type='set' id='picname'><pubsub xmlns='" PUBSUB "'>"
 	    "<publish node='" NICK "'><item id='current'><nick xmlns='" NICK "'>%s</nick>"
 	    "</item></publish>" OPEN "</pubsub></iq>", s);

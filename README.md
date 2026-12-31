@@ -25,6 +25,7 @@ clove does it differently. calls go over [i2p](https://i2pd.website), so neither
 - files, and pictures right in the chat. jpg, png and webp photos lose the place and time hidden in them first
 - public groups too. they are the one thing that isn't encrypted, and clove tells you so before you go in
 - a lock for when you get up, and two chats side by side when there is room
+- a status and a small profile, if you want one. nobody sees when you are online unless you let them
 - the mouse for nearly everything, or your own keys if you never want to touch it
 - a sealed off screen: the part that draws text and pictures from other people has no network and can't write files, so a bad picture has a hard time doing any harm
 
@@ -87,7 +88,7 @@ you can write before that, also while your friend is offline. it goes out encryp
 - pick the same kind of server as your friend. i2p servers and normal ones usually can't reach each other. you can have an account on both, `/account` switches between them.
 - most servers never see your password when you log in. a few, like disroot and monocles, only take the password itself. clove tells you and asks first. use one there that you use nowhere else.
 - a direct call shows your ip address to the other side. clove warns you and asks first.
-- some friends use an app without encryption, or have it turned off. then your message waits, and `/plain` lets you write anyway, after telling you who can read it. that chat stays marked as not encrypted, and clove encrypts again by itself once their app can. if they had encryption before and it is gone, clove tells you to ask them first, because a server could be hiding it.
+- your friends can use any app. clove picks the best encryption it has. some apps have none, or have it turned off: then your message waits, and `/plain` lets you write anyway, after telling you who can read it. it works in every chat, `/plain off` takes it back, and the chat stays marked as not encrypted. if they had encryption before and it is gone, ask them first, because a server could be hiding it.
 - with friends who use another app, the encryption is usually the older one, without the post-quantum part. we tested messages and replies with one real app so far, poezio.
 
 [STATUS.md](STATUS.md) is the long version: everything clove can do, what was never tested, and where its protection ends.

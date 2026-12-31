@@ -22,12 +22,15 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("/verify", 2, "see their devices, compare one and trust it"),
     ("/unverify", 2, "fingerprint: stop trusting a device"),
     ("/older", 2, "use the older omemo for somebody who lost their post-quantum keys, or off"),
-    ("/plain", 2, "write without encryption to somebody whose app can't do it, or off. it says first who can read that"),
+    ("/plain", 2, "write without encryption in this chat, or off. it says first who can read that"),
     ("/keys", 1, "see their devices, or your own"),
     ("/name", 0, "what to call this person, only you see it"),
     ("/address", 0, "copy your own address, with or without your keys"),
     ("/settings", 0, "your name, picture, colours and privacy"),
     ("/nick", 0, "the name others see for you"),
+    ("/status", 0, "online, away or busy, and a few words if you like. only people you /share it with see it"),
+    ("/share", 2, "let this person see when you are online and your status, or off"),
+    ("/profile", 1, "the name, website and email they made public, or your own"),
     ("/forget", 0, "fingerprint: remove an old device of yours"),
     ("/send", 2, "file: send a file"),
     ("/view", 0, "open a file, the chosen or the last one, it asks first"),
@@ -77,6 +80,11 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
 pub const SETTINGS: &[(&str, &str, &[&str], &str)] = &[
     ("nick", "your name", &[], "what others see instead of your address. it is not encrypted, anyone who knows your address can see it"),
     ("picture", "your picture", &[], "a png, jpeg or webp file, tab completes, or off. it is not encrypted, anyone who knows your address can see it"),
+    ("fullname", "full name", &[], "leave it empty unless you want it known. it is not encrypted, anyone who knows your address can see it"),
+    ("website", "website", &[], "it is not encrypted, anyone who knows your address can see it"),
+    ("email", "email", &[], "leave it empty unless you want it known. it is not encrypted, anyone who knows your address can see it"),
+    ("status", "status", &["online", "away", "busy"], "only people you /share it with see it, and the servers"),
+    ("about", "status text", &[], "a few words, like back at six. only people you /share it with see it, and the servers"),
     ("theme", "theme", &[], "the colours, for you only"),
     ("accent", "main colour", &[], "of names, buttons and what is chosen, instead of the one of the theme"),
     ("letters", "letter boxes", &["on", "off"], "the first letter of everybody without a picture. off shows only names"),
@@ -187,7 +195,7 @@ impl Entry {
     }
 
     fn fixed(&self) -> bool {
-        self.id.is_empty() || self.id.contains(' ')
+        self.id.is_empty() || (self.id.contains(' ') && self.warn != "not encrypted")
     }
 
     fn news(&self) -> bool {
@@ -1482,9 +1490,10 @@ impl<W: Write> App<W> {
                     let ask = format!("write to {} without encryption?", self.name(&name));
                     let about = match self.bare.get(&name) {
                         Some('3') => "they had encryption before and now their keys are gone. maybe\nthey changed their app, maybe a server hides the keys to read\nalong. ask them some other way first",
-                        _ => "your server, theirs and whoever runs them can read and keep\nwhat you both write. if their app can encrypt, clove still does",
+                        Some('1') => "your server, theirs and whoever runs them can read and keep\nwhat you both write. if their app can encrypt, clove still does",
+                        _ => "their app can encrypt, this turns it off for what you write.\nyour server, theirs and whoever runs them can read and keep it.\n/plain off turns it on again",
                     }.into();
-                    let list = vec![item("not now", "", "keep"), item("write anyway", "", format!("plain {name}"))];
+                    let list = vec![item("not now", "", "keep"), item("write anyway", "", format!("plain {name} yes"))];
                     self.sheet = Some(Sheet { title: "no encryption".into(), ask, about, at: 0, list });
                 }
                 false => self.say("open a chat with one person first, then /plain"),
@@ -1725,6 +1734,7 @@ impl<W: Write> App<W> {
             add("search", "words in all your chats", "/find ");
             add("your devices", "to compare with others", "/verify");
             add("copy your address", "to give it to people", "/address");
+            add("status", "online, away or busy", "/status ");
             add("settings", "name, picture, colours, sound", "/settings");
             add("accounts", "use another one, or make one", "/account");
             add("your own keys", "change what a key does", "/bind");
@@ -1751,6 +1761,11 @@ impl<W: Write> App<W> {
         if c.group {
             add("leave", "enter again to do it", "/leave ");
         } else {
+            match self.bare.get(&c.name) {
+                Some('2') => add("encrypt again", "what you write from now on", "/plain off"),
+                _ => add("stop encrypting", "it says who can read it first", "/plain"),
+            }
+            add("profile", "what they made public", "/profile");
             add("rename", "only you see it", "/name ");
             match self.blocked.contains(&c.name) {
                 true => add("unblock", "", "/unblock"),
@@ -2369,7 +2384,10 @@ impl<W: Write> App<W> {
                 return self.insert(code, with.contains(KeyModifiers::CONTROL), with.contains(KeyModifiers::ALT));
             }
             let old = page.typing.take().unwrap_or_default();
-            if code == KeyCode::Enter {
+            if code == KeyCode::Enter && matches!(key, "fullname" | "website" | "email" | "about") {
+                let value: String = self.input.iter().filter(|c| !c.is_control()).take(200).collect();
+                self.change(key, value.trim());
+            } else if code == KeyCode::Enter {
                 self.input.splice(0..0, command.chars());
                 self.submit();
             }
@@ -2401,7 +2419,7 @@ impl<W: Write> App<W> {
             _ if key == "second" => return,
             KeyCode::Enter | KeyCode::Char(' ') if all.is_empty() => {
                 page.typing = Some(std::mem::take(&mut self.input));
-                self.input = if key == "nick" { self.option(key).chars().collect() } else { Vec::new() };
+                self.input = if matches!(key, "nick" | "fullname" | "website" | "email" | "about") { self.option(key).chars().collect() } else { Vec::new() };
                 self.cursor = self.input.len();
                 self.mode = Mode::Insert;
                 return;

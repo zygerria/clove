@@ -38,7 +38,8 @@ struct login {
 static const char *const options[] = { "theme", "notify", "pictures", "previews",
 	"seen", "history", "nick", "microphone", "speakers", "lock",
 	"asterisks", "binds", "accent", "letters", "frames", "spacing", "text",
-	"list", "width", "hints", "hide", "people", "fade", "tor" };
+	"list", "width", "hints", "hide", "people", "fade", "tor", "status", "about",
+	"fullname", "website", "email" };
 static const struct {
 	const char *name;
 	long days;
@@ -999,7 +1000,7 @@ static void
 trim(void)
 {
 	static const char *const keep[] = { "name", "domain", "host", "pass", "plain", "route", "stun",
-		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "clear/", "older/", "room/",
+		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "clear/", "older/", "room/", "share/",
 		"open/", "log/",
 		"pq/key/", "o2/key/", "o0/key/" };
 	const char *k = NULL, *next;
@@ -1336,6 +1337,53 @@ befriend(const char *who)
 }
 
 static void
+share(const char *who, int on)
+{
+	char key[256], *s;
+
+	if (!strchr(who, '@') || strpbrk(who, "/\t") || omemo_room(who) || omemo_mine(who) ||
+	    snprintf(key, sizeof key, "share/%s", who) >= (int)sizeof key) {
+		puts("use: /share name@server, /share name@server off");
+		return;
+	}
+	if (!save(key, on ? "1" : "") || !store_save()) {
+		puts(store_error);
+		return;
+	}
+	s = xmpp_escape(who);
+	xmpp_stanza("<presence type='%s' to='%s'/>", on ? "subscribed" : "unsubscribed", s);
+	free(s);
+	ui_note(who, on ? "they can see when you are online now, and your status, if their app "
+	    "asked for it. so can their server. /share off stops it" :
+	    "they can't see when you are online anymore");
+}
+
+static void
+appear(int now)
+{
+	static char *made;
+	char *base = omemo_presence(), *text = xmpp_escape(store_text("about")), *full;
+	const char *mode = store_text("status");
+	size_t head = strlen(base) - strlen("</presence>"), size = head + strlen(text) + 96;
+
+	mode = !strcmp(mode, "away") ? "<show>away</show>" :
+	    !strcmp(mode, "busy") ? "<show>dnd</show>" : "";
+	if ((full = malloc(size))) {
+		snprintf(full, size, "%.*s%s%s%s%s</presence>", (int)head, base, mode,
+		    *text ? "<status>" : "", text, *text ? "</status>" : "");
+		xmpp_presence = full;
+		free(made);
+		made = full;
+		if (now)
+			xmpp_stanza("%s", full);
+	} else {
+		puts("no memory for your status, it is not changed");
+	}
+	free(base);
+	free(text);
+}
+
+static void
 wants(struct node *n)
 {
 	const char *from = node_attr(n, "from");
@@ -1359,6 +1407,9 @@ wants(struct node *n)
 		return;
 	}
 	if (!stranger(who)) {
+		snprintf(key, sizeof key, "share/%s", who);
+		if (*store_text(key))
+			share(who, 1);
 		omemo_release(who);
 		omemo_tick();
 		return;
@@ -1495,6 +1546,8 @@ ui_waiting(const char *chat, unsigned long box, const char *text)
 	}
 	if (*text == 5 && strchr(text, '\n'))
 		text = strchr(text, '\n') + 1;
+	if (*text == 6)
+		text++;
 	allow(chat);
 	printf("q\t%s\t%s\t%lu\t", stamp(), chat, box);
 	if (file_link(text)) {
@@ -1812,8 +1865,13 @@ set(const char *key, const char *value)
 		return;
 	if (!save(key, value) || !store_save())
 		puts(store_error);
-	else if (!strcmp(key, "nick"))
+	else if (!strcmp(key, "nick")) {
 		picture_nick(value);
+		picture_card(key, value);
+	} else if (!strcmp(key, "fullname") || !strcmp(key, "website") || !strcmp(key, "email"))
+		picture_card(key, value);
+	else if (!strcmp(key, "status") || !strcmp(key, "about"))
+		appear(1);
 	else if (!strcmp(key, "asterisks"))
 		hush();
 	else if (!strcmp(key, "people"))
@@ -1832,6 +1890,38 @@ set(const char *key, const char *value)
 				puts(store_error);
 		}
 	}
+}
+
+static void
+mood(char *line)
+{
+	static const char *const modes[] = { "online", "away", "busy" };
+	size_t i, n = strcspn(line, " ");
+	char *about = line;
+
+	for (i = 0; i < 3 && (strlen(modes[i]) != n || strncmp(line, modes[i], n)); i++)
+		;
+	if (i < 3)
+		about += n + (line[n] == ' ');
+	if (*line) {
+		if (strlen(about) > 200) {
+			puts("a status is at most 200 letters");
+			return;
+		}
+		if ((i < 3 && !save("status", modes[i])) || !save("about", about) ||
+		    !store_save()) {
+			puts(store_error);
+			return;
+		}
+		appear(1);
+		option("status", store_text("status"));
+		option("about", store_text("about"));
+	}
+	printf("you are %s%s", *store_text("status") ? store_text("status") : "online",
+	    *store_text("about") ? ": " : "");
+	clean(store_text("about"));
+	puts(". only people you let see it with /share do, and the servers. /status online, "
+	    "away or busy changes it, with a few words behind it if you like");
 }
 
 static void
@@ -1946,7 +2036,7 @@ arrange(char *line)
 		snprintf(key, sizeof key, "\3%s", text + 1);
 		omemo_send(who, key);
 	} else if (!strncmp(line, "/react ", 7) && (text = strchr(who, ' ')) &&
-	    (rest = strchr(text + 1, ' ')) && strlen(rest) < 34) {
+	    (rest = strrchr(text + 1, ' ')) && strlen(rest) < 34) {
 		*text++ = 0;
 		*rest++ = 0;
 		snprintf(key, sizeof key, "\4%s\n%s", text, rest);
@@ -1979,6 +2069,8 @@ block(const char *who, int on)
 	}
 	if (!save(key, on ? "1" : "") || !store_save())
 		puts(store_error);
+	if (on && snprintf(key, sizeof key, "share/%s", who) < (int)sizeof key && *store_text(key))
+		share(who, 0);
 	s = xmpp_escape(who);
 	xmpp_stanza("<iq type='set' id='block'><%s xmlns='urn:xmpp:blocking'>"
 	    "<item jid='%s'/></%s></iq>", on ? "block" : "unblock", s, on ? "block" : "unblock");
@@ -2157,6 +2249,10 @@ command(void)
 		return 1;
 	if (!strcmp(line, "/delete"))
 		return !(gone = 1);
+	if (!strcmp(line, "/status") || !strncmp(line, "/status ", 8)) {
+		mood(who);
+		return 1;
+	}
 	rest = strchr(who, ' ');
 	if (rest)
 		*rest++ = 0;
@@ -2169,7 +2265,17 @@ command(void)
 	else if (!strncmp(line, "/plain ", 7) && strchr(who, '@')) {
 		if (!rest || strcmp(rest, "off"))
 			allow(who);
-		omemo_plain(who, !rest || strcmp(rest, "off"));
+		omemo_plain(who, !rest ? 1 : !strcmp(rest, "off") ? 0 : 1 + !strcmp(rest, "yes"));
+	}
+	else if (!strncmp(line, "/share ", 7))
+		share(who, !rest || strcmp(rest, "off"));
+	else if (!strcmp(line, "/profile") || !strncmp(line, "/profile ", 9)) {
+		if (*who && !strchr(who, '@'))
+			puts("use: /profile name@server, or /profile for your own");
+		else {
+			snprintf(key, sizeof key, "%s@%s", store_text("name"), store_text("domain"));
+			picture_profile(*who ? who : key);
+		}
 	}
 	else if (!strncmp(line, "/older ", 7) && strchr(who, '@'))
 		omemo_older(who, !rest || strcmp(rest, "off"));
@@ -2249,7 +2355,7 @@ command(void)
 	    (!file_preview(who, rest) && !omemo_send(who, rest))))
 		puts("use: name@server message, /keys name@server, "
 		    "/verify name@server fingerprint, /unverify name@server "
-		    "fingerprint, /plain name@server, /plain name@server off, /older name@server, /older name@server off, /link, /pair name@server keys, /forget fingerprint, /block name@server, "
+		    "fingerprint, /plain name@server, /plain name@server off, /older name@server, /older name@server off, /status away words, /share name@server, /share name@server off, /profile name@server, /link, /pair name@server keys, /forget fingerprint, /block name@server, "
 		    "/unblock name@server, /timer name@server 1 week, /seen on, /seen off, /seen name@server, "
 		    "/create group@server, /join group@server, /public group@server name, "
 		    "/leave group@server, "
@@ -2417,7 +2523,7 @@ run(int plain)
 	contacts(addr);
 	if (!omemo_open(addr))
 		return fail("could not make or load your keys");
-	xmpp_presence = omemo_presence();
+	appear(0);
 	for (;;) {
 		redial = 0;
 		puts(net_tor(-1) && !net_i2p(store_text("host")) ? "connecting over tor" : "connecting");

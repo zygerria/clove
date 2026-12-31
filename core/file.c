@@ -38,6 +38,7 @@ static char peer[256], shown[256], remote[64], service[256], *held;
 static char extra[2 * TITLE + 32];
 static size_t pending;
 static long long size, full, limit;
+static int naked;
 static int source = -1, news = -1, state, looking, getting, outside;
 static time_t asked;
 static pid_t worker;
@@ -288,7 +289,7 @@ upload(const char *put, const char *get, const char *extra, int in, int out)
 		quit(out, "!encryption failed");
 	n = snprintf(head, sizeof head, "PUT %s HTTP/1.0\r\nHost: %s:%s\r\n"
 	    "Content-Type: application/octet-stream\r\nContent-Length: %lld\r\n%s\r\n",
-	    u.path, u.host, u.port, full + TAG, extra);
+	    u.path, u.host, u.port, full + (naked ? 0 : TAG), extra);
 	if (n >= (int)sizeof head || SSL_write(ssl, head, n) != n)
 		quit(out, "!connection lost");
 	while (at < full) {
@@ -304,11 +305,18 @@ upload(const char *put, const char *get, const char *extra, int in, int out)
 			got = read(in, buf, got);
 		if (got <= 0)
 			quit(out, "!the file changed while sending");
-		if (EVP_EncryptUpdate(c, enc, &n, buf, got) != 1 ||
-		    SSL_write(ssl, enc, n) != n)
+		n = got;
+		if ((!naked && EVP_EncryptUpdate(c, enc, &n, buf, got) != 1) ||
+		    SSL_write(ssl, naked ? buf : enc, n) != n)
 			quit(out, "!connection lost");
 		at += got;
 		progress(out, at, full);
+	}
+	if (naked) {
+		answer(ssl, out, head, sizeof head);
+		sprintf(link, "=%.*s", (int)strcspn(get, "#"), get);
+		say(out, link);
+		_exit(0);
 	}
 	if (EVP_EncryptFinal_ex(c, enc, &n) != 1 ||
 	    EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_GET_TAG, TAG, tag) != 1 ||
@@ -675,13 +683,14 @@ static void
 ask(void)
 {
 	asked = time(NULL);
-	if (*service && limit && size + TAG > limit) {
+	if (*service && limit && size + (naked ? 0 : TAG) > limit) {
 		ui_note(shown, "too big for your server");
 		finish();
 		return;
 	}
 	if (*service) {
-		full = omemo_quantum(peer) ? (long long)xmpp_blur(size + TAIL, STEP) : size;
+		full = !naked && omemo_quantum(peer) ? (long long)xmpp_blur(size + TAIL, STEP) :
+		    size;
 		if (limit && full + TAG > limit)
 			full = limit - TAG;
 		if (full < size + TAIL)
@@ -690,7 +699,7 @@ ask(void)
 		xmpp_stanza("<iq type='get' id='slot' to='%s'><request xmlns='" UPLOAD
 		    "' filename='%s' size='%lld' "
 		    "content-type='application/octet-stream'/></iq>", service, remote,
-		    full + TAG);
+		    full + (naked ? 0 : TAG));
 		return;
 	}
 	state = LOOKING;
@@ -788,11 +797,7 @@ file_send(const char *to, const char *path)
 		return;
 	}
 	finish();
-	if (omemo_clear(to)) {
-		ui_note("", "not sent, clove only sends files encrypted and their app can't do "
-		    "that. a link to a file works");
-		return;
-	}
+	naked = omemo_clear(to);
 	if (!strncmp(path, "~/", 2) && home)
 		snprintf(full, sizeof full, "%s%s", home, path + 1);
 	else
@@ -814,13 +819,17 @@ file_send(const char *to, const char *path)
 	for (i = 0; i < sizeof r; i++)
 		sprintf(remote + 2 * i, "%02x", r[i]);
 	dot = strrchr(base, '.');
-	if (!omemo_quantum(to) && dot && dot[1] && strlen(dot) < 9 && !dot[1 + strspn(dot + 1,
+	if ((naked || !omemo_quantum(to)) && dot && dot[1] && strlen(dot) < 9 && !dot[1 + strspn(dot + 1,
 	    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")])
 		strcat(remote, dot);
-	if (undress())
+	if (undress()) {
+		if (naked)
+			ui_note(shown, "this file goes out without encryption, your server and "
+			    "theirs can open it");
 		ask();
-	else
+	} else {
 		finish();
+	}
 }
 
 int
@@ -980,7 +989,10 @@ file_tick(void)
 			ui_note(shown, line);
 		} else if (*s == '=' && !getting) {
 			tidy(name, sizeof name, shown, strlen(shown));
-			snprintf(line, sizeof line, "%s\n%s", s + 1, name);
+			if (naked)
+				snprintf(line, sizeof line, "\6%s", s + 1);
+			else
+				snprintf(line, sizeof line, "%s\n%s", s + 1, name);
 			if (!omemo_send(peer, line))
 				ui_note(shown, "sent to the server, but that is no address");
 			else

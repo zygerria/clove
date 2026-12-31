@@ -565,12 +565,20 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
         f.render_widget(frame(t, String::new(), false), area);
     }
     let mut inside = Block::bordered().inner(area);
-    let asks = Rect { y: inside.bottom().saturating_sub(1), height: inside.height.min(1), ..inside };
-    inside.height -= if app.asking.is_empty() { 0 } else { asks.height };
     let width = inside.width as usize;
     let letters = app.option("letters") == "on";
     let pad = if letters { 6 } else { 2 };
     let most = if app.option("spacing") == "compact" { 2 } else { 3 };
+    if !app.asking.is_empty() {
+        let n = app.asking.len();
+        let text = cut(&format!(" {n} request{}", if n == 1 { "" } else { "s" }), width).to_string();
+        let asks = Rect { height: inside.height.min(1), ..inside };
+        f.render_widget(Paragraph::new(text).fg(t.accent).bold(), asks);
+        app.buttons.push((asks, "/requests".into()));
+        let used = inside.height.min(most - 1);
+        inside.y += used;
+        inside.height -= used;
+    }
     let high = (1..=most).rev().find(|n| (inside.height / n) as usize >= app.chats.len()).unwrap_or(1);
     let newest = app.chats.iter().filter_map(|c| c.lines.last()).map(|l| date(&l.day)).max().unwrap_or_default();
     let mut lines = Vec::new();
@@ -627,12 +635,6 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
     let used = Rect { height: inside.height.min(lines.len() as u16), ..inside };
     f.render_widget(Paragraph::new(lines), inside);
     app.rows = (used, skip, high);
-    if !app.asking.is_empty() {
-        let n = app.asking.len();
-        let text = cut(&format!(" ? {n} message request{}", if n == 1 { "" } else { "s" }), width).to_string();
-        f.render_widget(Paragraph::new(text).fg(t.accent).bold(), asks);
-        app.buttons.push((asks, "/requests".into()));
-    }
 }
 
 fn pill(f: &mut Frame, out: &mut Vec<(Rect, String)>, look: Style, spot: Rect, text: &str, line: &str) {

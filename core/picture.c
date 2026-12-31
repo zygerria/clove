@@ -10,12 +10,21 @@
 #define DATA "urn:xmpp:avatar:data"
 #define META "urn:xmpp:avatar:metadata"
 #define NICK "http://jabber.org/protocol/nick"
+#define CARD "vcard-temp"
 #define OPEN "<publish-options><x xmlns='jabber:x:data' type='submit'>" \
 	"<field var='FORM_TYPE' type='hidden'><value>" PUBSUB "#publish-options" \
 	"</value></field><field var='pubsub#access_model'><value>open</value>" \
 	"</field></x></publish-options>"
 
-enum { ASKS = 16, HASH = 41 };
+enum { ASKS = 16, HASH = 41, FIELDS = 4, LINE = 300 };
+
+static const struct {
+	const char *key, *tag, *name;
+} fields[FIELDS] = { { "nick", CARD " NICKNAME", "name" },
+	{ "fullname", CARD " FN", "full name" }, { "website", CARD " URL", "website" },
+	{ "email", CARD " EMAIL", "email" } };
+static char *wanted[FIELDS];
+static int asking;
 
 static struct {
 	unsigned long number;
@@ -48,7 +57,10 @@ request(const char *who, const char *hash)
 	strcpy(asks[i].who, who);
 	strcpy(asks[i].hash, hash);
 	to = xmpp_escape(who);
-	if (!strcmp(hash, "nick"))
+	if (!strcmp(hash, "card"))
+		xmpp_stanza("<iq type='get' id='pic%lu' to='%s'><vCard xmlns='" CARD "'/></iq>",
+		    count, to);
+	else if (!strcmp(hash, "nick"))
 		xmpp_stanza("<iq type='get' id='pic%lu' to='%s'><pubsub xmlns='" PUBSUB "'>"
 		    "<items node='" NICK "' max_items='1'/></pubsub></iq>", count, to);
 	else
@@ -88,6 +100,97 @@ accept_image(const char *who, const char *hash, const char *text)
 	free(raw);
 }
 
+static void
+copy(FILE *f, struct node *n)
+{
+	const char *tag = strchr(n->name, ' ');
+	char *s;
+	size_t i;
+
+	if (!tag++ || strncmp(n->name, CARD " ", strlen(CARD) + 1))
+		return;
+	fprintf(f, "<%s", tag);
+	for (i = 0; n->attr[i]; i += 2)
+		if (!strchr(n->attr[i], ' ')) {
+			s = xmpp_escape(n->attr[i + 1]);
+			fprintf(f, " %s='%s'", n->attr[i], s);
+			free(s);
+		}
+	putc('>', f);
+	if (n->child) {
+		for (n = n->child; n; n = n->next)
+			copy(f, n);
+	} else if (n->text) {
+		s = xmpp_escape(n->text);
+		fputs(s, f);
+		free(s);
+	}
+	fprintf(f, "</%s>", tag);
+}
+
+static void
+merge(struct node *card)
+{
+	struct node *c;
+	char *out = NULL, *s;
+	size_t len, i;
+	FILE *f = open_memstream(&out, &len);
+	int own = 0;
+
+	if (!f) {
+		ui_note("", "no memory for your profile, it is not changed");
+		return;
+	}
+	for (c = card ? card->child : NULL; c; c = c->next) {
+		for (i = 0; i < FIELDS && (!wanted[i] || strcmp(c->name, fields[i].tag)); i++)
+			;
+		if (i == FIELDS)
+			copy(f, c);
+	}
+	for (i = 0; i < FIELDS; i++) {
+		if (wanted[i] && *wanted[i]) {
+			s = xmpp_escape(wanted[i]);
+			fprintf(f, i == 3 ? "<EMAIL><INTERNET/><PREF/><USERID>%s</USERID></EMAIL>" :
+			    "<%s>%s</%s>", i == 3 ? s : strchr(fields[i].tag, ' ') + 1, s,
+			    strchr(fields[i].tag, ' ') + 1);
+			free(s);
+		}
+		own |= i && wanted[i];
+		free(wanted[i]);
+		wanted[i] = NULL;
+	}
+	len = !ferror(f);
+	if (!fclose(f) && len)
+		xmpp_stanza("<iq type='set' id='%s'><vCard xmlns='" CARD "'>%s</vCard></iq>",
+		    own ? "piccard" : "piccardname", out);
+	else
+		ui_note("", "no memory for your profile, it is not changed");
+	free(out);
+}
+
+static void
+profile(const char *who, struct node *card)
+{
+	struct node *c;
+	char line[LINE + 32];
+	size_t i;
+	int any = 0;
+
+	for (i = 0; i < FIELDS; i++) {
+		c = node_get(card, fields[i].tag);
+		if (i == 3 && node_get(c, CARD " USERID"))
+			c = node_get(c, CARD " USERID");
+		if (!c || !c->text || !*c->text)
+			continue;
+		any = 1;
+		snprintf(line, sizeof line, "%s: %.*s", fields[i].name, LINE, c->text);
+		ui_note(omemo_mine(who) ? "" : who, line);
+	}
+	if (!any)
+		ui_note(omemo_mine(who) ? "" : who, omemo_mine(who) ?
+		    "your profile is empty, /settings fills it" : "no profile, or it is empty");
+}
+
 void
 picture_handle(struct node *n)
 {
@@ -105,11 +208,40 @@ picture_handle(struct node *n)
 			    i ? "the server refused your picture" : "the server refused your name");
 		return;
 	}
+	if (!strcmp(id, "picmine") || !strncmp(id, "piccard", 7)) {
+		if (*from && !omemo_mine(from))
+			return;
+		if (id[3] == 'c') {
+			if (!ok || !id[7])
+				ui_note("", ok ? "your profile is changed" :
+				    "the server refused your profile");
+			return;
+		}
+		if (!asking)
+			return;
+		asking = 0;
+		if (ok || node_get(node_get(n, "jabber:client error"),
+		    "urn:ietf:params:xml:ns:xmpp-stanzas item-not-found")) {
+			merge(node_get(n, CARD " vCard"));
+			return;
+		}
+		for (i = 0; i < FIELDS; i++) {
+			free(wanted[i]);
+			wanted[i] = NULL;
+		}
+		ui_note("", "could not read your profile from the server, so it is not changed. "
+		    "try again later");
+		return;
+	}
 	i = strtoul(id + 3, NULL, 10) % ASKS;
 	if (!asks[i].number || asks[i].number != strtoul(id + 3, NULL, 10) ||
 	    (*from ? strcmp(from, asks[i].who) : !omemo_mine(asks[i].who)))
 		return;
 	asks[i].number = 0;
+	if (!strcmp(asks[i].hash, "card")) {
+		profile(asks[i].who, node_get(n, CARD " vCard"));
+		return;
+	}
 	e = node_get(node_get(node_get(n, PUBSUB " pubsub"), PUBSUB " items"), PUBSUB " item");
 	if (!ok || !e)
 		return;
@@ -171,4 +303,28 @@ picture_nick(const char *nick)
 	    "<publish node='" NICK "'><item id='current'><nick xmlns='" NICK "'>%s</nick>"
 	    "</item></publish>" OPEN "</pubsub></iq>", s);
 	free(s);
+}
+
+void
+picture_card(const char *key, const char *value)
+{
+	size_t i;
+
+	for (i = 0; i < FIELDS && strcmp(fields[i].key, key); i++)
+		;
+	if (i == FIELDS)
+		return;
+	free(wanted[i]);
+	if (!(wanted[i] = strdup(value))) {
+		ui_note("", "no memory for your profile, it is not changed");
+		return;
+	}
+	asking = 1;
+	xmpp_stanza("<iq type='get' id='picmine'><vCard xmlns='" CARD "'/></iq>");
+}
+
+void
+picture_profile(const char *who)
+{
+	request(who, "card");
 }

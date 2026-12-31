@@ -84,6 +84,7 @@ if we ever ship these inside a download, their license texts have to go with it.
 | profanity, `connection.c` | gpl-3.0-or-later | read for comparison |
 | conversations, <https://gultsch.de/trust.html>, and how gajim, dino, monal and profanity do it | see each project | somebody new gets messages before they are verified, and only verified devices do after the first one is |
 | conversations, monal, gajim, dino and monocles chat, how they write and read links with fingerprints | see each project | the format of the link from `/address` and what `/open` takes |
+| converse.js 14.0.0, its omemo and vcard plugins, <https://conversejs.org> | mpl-2.0 | read to find why its messages were not shown. one message with a copy for each kind of omemo, and which fields a profile has |
 | picomemo example client, 2024 mierenhoop | isc | read for comparison |
 
 ## specs we follow
@@ -91,7 +92,7 @@ if we ever ship these inside a download, their license texts have to go with it.
 | what | author |
 |---|---|
 | proto-xep omemo-pqxdh 0.0.16, from <https://codeberg.org/monocles/monocles_chat> | arne-brün vogelsang |
-| xeps 0030, 0045, 0060, 0077, 0084, 0147, 0158, 0163, 0172, 0184, 0191, 0198, 0199, 0203, 0221, 0231, 0249, 0280, 0308, 0313, 0333, 0334, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
+| xeps 0030, 0045, 0054, 0060, 0066, 0077, 0084, 0147, 0158, 0163, 0172, 0184, 0191, 0198, 0199, 0203, 0221, 0231, 0249, 0280, 0308, 0313, 0333, 0334, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
 | concord, <https://github.com/chojs23/concord>: a face next to each message and few frames. no code was used | chojs23 |
 | kitty's graphics protocol, <https://sw.kovidgoyal.net/kitty/graphics-protocol/> | kovid goyal |
 | sixel graphics, from the vt330/vt340 programmer reference | digital equipment corporation |

@@ -6,7 +6,9 @@ everything it does, and what you should know before you rely on it. how to insta
 
 **chat**
 - post-quantum encryption between clove users, the older omemo 2 and 0.3 for others
-- friends whose app has no encryption: what you write waits, clove says so once, and `/plain` sends it as normal text after you agreed. what they write shows as not encrypted. once their app can encrypt, clove does it by itself. `/plain off` takes it back
+- somebody who uses clove and another app at once can read you in both: the other app gets its own copy in normal omemo. those messages are marked as not post-quantum, clove says so once
+- any app: normal omemo is used by itself when somebody has no post-quantum keys, or lost them. for somebody you verified clove asks first (`/older`)
+- friends whose app has no encryption: what you write waits, clove says so once, and `/plain` sends it as normal text after you agreed. it works in every chat with one person, also if they could encrypt. edits, deleting, reactions and files work there too, the way other apps know them. everything is marked as not encrypted. `/plain off` takes it back
 - a warning comes once per chat, also after a restart. the same notice twice in a row shows only the last one
 - somebody new gets your messages right away, encrypted, also while they are offline. clove says that you didn't verify them yet. the moment you verify one of their devices, only verified ones get anything. `new people` in `/settings` makes everything wait until then
 - your own other devices, private groups and calls always need a verified device. verifying shows at once, without a restart
@@ -18,6 +20,8 @@ everything it does, and what you should know before you rely on it. how to insta
 - delete a message for both sides: right click it, or `/unsend` for the last one
 - messages can disappear after a time you choose, `timer for new chats` in `/settings` does it by itself for everybody you verify from then on. saving them is off until you turn it on
 - blocking, muting, your own names for people, profile names and pictures
+- full name, website and email in `/settings`, all empty until you fill them in. `/profile` shows what somebody made public. what you saved with another app stays, clove only changes the field you changed
+- `/status away back at six`, or online, or busy. only people you let see it with `/share` do, `/share off` stops that
 - files, up to what the server allows. in post-quantum chats the server only sees a rounded up size. titles for links, off until you turn them on
 - click a file or `/view`: clove asks if you want to open it and says how. text and pictures open inside clove, music plays in the background (`/stop` ends it, needs ffmpeg and paplay), video, pdf and documents open in the program you have for them. programs and unknown files are only saved. `/files` lists it all
 - links lose the codes that can tell who shared them, like `si` from youtube or `utm_source`. clove says when it did that
@@ -25,7 +29,7 @@ everything it does, and what you should know before you rely on it. how to insta
 - a file dragged into the window, or its path pasted, asks if you want to send it
 - a picture you opened also shows small in the chat. the other side sees its real name, the server doesn't
 - photos lose what is hidden in them before they are sent, like where and when they were taken. for jpg, png and webp. they still turn the right way up
-- somebody you don't know lands in `/requests` first, without a sound. accept, or block. accepting doesn't trust their device
+- somebody you don't know lands in `/requests` first, without a sound. how many are waiting stands at the top of the chat list. accept, or block. accepting doesn't trust their device
 
 **servers**
 - i2p servers, over a private i2p connection
@@ -75,7 +79,8 @@ everything it does, and what you should know before you rely on it. how to insta
 
 chat, groups, files and calls were used over real i2p. chat, files and a group were also used between two real normal servers, and over real tor with two accounts on one server, where calls over i2p worked too. messages and replies went both ways with another app, poezio, with omemo 0.3. a public group was used on one real normal server, with a plain xmpp program in it too. these were not:
 
-- phone apps, like monocles, on the other side
+- phone apps, like monocles, on the other side. with converse in a browser, messages were tried in both directions, encrypted and not
+- a status, `/share` and profiles with another app
 - groups across two i2p servers
 - calls between two different normal servers, only on the same one
 - reactions and file names with another app
@@ -90,15 +95,16 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - some normal servers refuse messages from people you didn't accept yet. then your first message waits, clove says so, and it goes out again once they accept you.
 - a link with keys is only as safe as the way it came. whoever carries it could swap the keys, so give it in person or over another app you trust. gajim and dino open it, but don't read the keys, friends there compare them by hand.
 - a link from clove holds the post-quantum and the older key. if a friend has a post-quantum device and their link only the older key, nothing goes out until you verify the post-quantum one.
-- if somebody had keys and they are gone, clove can't know if they use another app now or if a server hides the keys to read along. it says so, waits, and only `/plain` (or `/older`, if older omemo is left) lets the message go. ask them some other way first. the yes is forgotten once their keys are back. for somebody new nobody can tell the difference between an app without encryption and a server that hides their keys either, so if you know that their app has it, ask them to turn it on.
-- without encryption both servers can read, keep and change what you both write, or write something in their name. files are never sent that way, and nothing can be edited, deleted or reacted to. in private groups nothing goes out or is shown without encryption.
+- if somebody had post-quantum keys and they are gone, clove goes on with normal omemo and says so. a server can force that by hiding the keys. for somebody you didn't verify their server could always read along with a device of its own, only `/verify` rules that out. for somebody verified, or if a key of theirs changed, clove asks first. if no keys are left at all, clove can't know if they use another app now or if a server hides them to read along. it says so and waits, and only `/plain` lets the message go. ask them some other way first. for somebody new nobody can tell the difference between an app without encryption and a server that hides their keys either.
+- a file in a chat without encryption can be opened by everybody who has its address, also by both servers.
+- without encryption both servers can read, keep and change what you both write, or write something in their name. the same goes for files, edits, deleting and reactions there. in private groups nothing goes out or is shown without encryption.
 - people clove already knew before it could do that, and those you stopped trusting, still get nothing until you verify them.
 - edits, deleting, reactions and timers from somebody are ignored until you verified them. their side does the same with yours. a stranger learns nothing, not even that a message arrived, before you accept them.
 - a friend's app can announce two encryptions but only read one. clove uses the one their verified device last wrote with, so if they can't read your first message, let them write once.
 - some apps, like poezio, never say that a message arrived. then it stays at sent.
-- your server does know who you talk to and when. your profile name and picture are not encrypted either.
+- your server does know who you talk to and when. your profile and your status are not encrypted either.
 - replies carry the quoted text, and between two people also a mark other apps understand. with omemo 0.3 that mark can't be encrypted, so the server sees which message you answer, not what it says. in groups there is only the quoted text.
-- with an account on a normal server, clove puts everybody you write to on your contact list there, because some servers throw away messages from people who aren't on it. clove never tells anybody if you are online, so other apps may show you as offline or as waiting for an answer. on i2p servers nothing is put on a list.
+- with an account on a normal server, clove puts everybody you write to on your contact list there, because some servers throw away messages from people who aren't on it. clove tells nobody if you are online unless you used `/share`, so other apps may show you as offline or as waiting for an answer. on i2p servers nothing is put on a list.
 - some public i2p servers can't reach each other. if a message to another server never arrives, try an account on the same server.
 - some servers only work through the router's shared proxy. clove says so when that happens, it means the connection can be linked to your other i2p traffic.
 - some normal servers suspend new accounts, or want more than a name, a password and a captcha. sign up on their website then.

@@ -12,5 +12,7 @@ void picture_ask(const char *who);
 void picture_handle(struct node *n);
 void picture_set(const unsigned char *image, size_t len);
 void picture_nick(const char *nick);
+void picture_card(const char *key, const char *value);
+void picture_profile(const char *who);
 
 #endif

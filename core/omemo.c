@@ -988,6 +988,18 @@ prune(void)
 		}
 }
 
+static int
+failing(struct ask *a)
+{
+	struct ask *b;
+	int k, before = a->failed++;
+
+	for (k = 0; !a->id && a->kind < KINDS && k < KINDS; k++)
+		if ((b = find(k, a->jid, 0)) && b != a)
+			before |= b->failed;
+	return !before;
+}
+
 static struct ask *
 ask(int k, const char *jid, uint32_t id)
 {
@@ -1250,6 +1262,23 @@ trim(int k)
 }
 
 static int
+altered(const char *jid)
+{
+	const char *k = NULL, *s;
+
+	while ((k = store_next("once/changed-", k)))
+		if ((s = strchr(k + 13, '/')) && !strcmp(s + 1, jid))
+			return 1;
+	return 0;
+}
+
+static int
+chosen(const char *jid)
+{
+	return *store_text(about("clear", jid)) == '3';
+}
+
+static int
 known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
     int learn)
 {
@@ -1272,8 +1301,8 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 		return 1;
 	if (!key) {
 		if (keyless(jid))
-			ui_plain(jid, 0);
-		if (*store_text(about("clear", jid))) {
+			ui_plain(jid, chosen(jid) ? 2 : 0);
+		if (*store_text(about("clear", jid)) && !chosen(jid)) {
 			put(about("clear", jid), "");
 			ui_note(jid, "their app can encrypt now, so from here on what you "
 			    "write is encrypted");
@@ -1739,6 +1768,7 @@ answers(char *tags, size_t size, const char *to, const char *body)
 
 	if (!end || end - body < 3 || end - body - 2 >= NAME)
 		return end ? end + 1 : body + 1;
+	body += strncmp(body + 2, "open ", 5) ? 0 : 5;
 	snprintf(id, sizeof id, "%.*s", (int)(end - body - 2), body + 2);
 	for (p = ++end; *p == '>'; p += *p == '\n')
 		for (n++; *p && *p != '\n'; p++)
@@ -1775,60 +1805,195 @@ label(char *mid, size_t size, int asked)
 static int
 shout(const char *to, const char *body)
 {
-	char mid[40], id[48], *safe;
-	int group = public(to);
+	char mid[40], id[48], was[NAME] = "", tags[8 * NAME + JID + 400] = "", *safe, *text;
+	const char *end, *felt = NULL;
+	int group = public(to), what = body && *body <= 6 ? *body : 0;
 
 	if (!body)
 		return 0;
-	if (*body >= 1 && *body <= 4) {
-		ui_note(to, group ? "not sent, in a public group nothing can be changed, "
-		    "deleted or reacted to, and nothing disappears" : "not sent, without "
-		    "encryption nothing can be changed, deleted or reacted to, and nothing "
-		    "disappears");
+	if (group && what >= 1 && what <= 4) {
+		ui_note(to, "not sent, in a public group nothing can be changed, "
+		    "deleted or reacted to, and nothing disappears");
 		return 0;
+	}
+	if (what == 2) {
+		ui_note(to, "not sent, without encryption nothing disappears");
+		return 0;
+	}
+	if (what == 1 || what == 3 || what == 4) {
+		if (strncmp(body + 1, "open ", 5)) {
+			ui_note(to, "not sent, that message was encrypted, so it can only be "
+			    "changed, deleted or reacted to with encryption");
+			return 0;
+		}
+		end = body + strcspn(body, "\n");
+		if ((what != 3 && !*end) || end - body > NAME)
+			return 0;
+		snprintf(was, sizeof was, "%.*s", (int)(end - body - 1), body + 1);
+		safe = xmpp_escape(was + 5);
+		body = *end ? end + 1 : RETRACTED ", but your app can't do that";
+		felt = what == 4 ? body : NULL;
+		text = xmpp_escape(felt ? felt : "");
+		if (felt)
+			snprintf(tags, sizeof tags, "<reactions xmlns='" REACT "' id='%s'>%s%s%s"
+			    "</reactions><store xmlns='urn:xmpp:hints'/>", safe,
+			    *felt ? "<reaction>" : "", text, *felt ? "</reaction>" : "");
+		else if (what == 3)
+			snprintf(tags, sizeof tags, "<retract xmlns='" RETRACT "' id='%s'/>"
+			    "<fallback xmlns='urn:xmpp:fallback:0' for='" RETRACT "'/><store "
+			    "xmlns='urn:xmpp:hints'/>", safe);
+		else
+			snprintf(tags, sizeof tags, "<replace xmlns='" CORRECT "' id='%s'/>",
+			    safe);
+		free(text);
+		free(safe);
 	}
 	if (!group && !strncmp(body, "aesgcm://", 9)) {
 		ui_note(to, "file not sent, its key would go out without encryption");
 		return 0;
 	}
-	if (*body == 5)
-		body = answers(NULL, 0, to, body);
+	if (what == 5)
+		body = answers(tags, sizeof tags, to, body);
+	if (what == 6) {
+		safe = xmpp_escape(++body);
+		if (strlen(safe) < sizeof tags - 60)
+			sprintf(tags, "<x xmlns='jabber:x:oob'><url>%s</url></x>", safe);
+		free(safe);
+	}
 	label(mid, sizeof mid, 1);
-	if (!group)
+	if (!group && !felt && what != 3)
 		twice(to, mid, body);
 	if (!save())
 		return 0;
 	safe = xmpp_escape(body);
-	xmpp_stanza("<message type='%s' to='%s' id='%s'><body>%s</body>%s</message>",
-	    group ? "groupchat" : "chat", to, mid, safe,
-	    group ? "" : "<request xmlns='" RECEIPTS "'/>");
+	xmpp_stanza("<message type='%s' to='%s' id='%s'>%s%s%s%s%s</message>",
+	    group ? "groupchat" : "chat", to, mid, felt ? "" : "<body>", felt ? "" : safe,
+	    felt ? "" : "</body>", tags,
+	    group || felt || what == 3 ? "" : "<request xmlns='" RECEIPTS "'/>");
 	free(safe);
+	if (felt || what == 3) {
+		number_sent(OLD, to, mid);
+		if (felt)
+			ui_react(to, NULL, 1, was, felt);
+		else
+			ui_gone(to, NULL, 1, was);
+		return 1;
+	}
 	snprintf(id, sizeof id, "open %s", mid);
 	omemo_id = id;
+	omemo_fix = was;
 	ui_message(to, NULL, number_sent(group ? QUANTUM : OLD, to, mid)->number,
 	    UI_MINE | UI_OPEN, body);
-	omemo_id = "";
+	omemo_id = omemo_fix = "";
 	return 1;
+}
+
+static int
+foreign(int k, const char *jid, uint32_t id)
+{
+	const char *l;
+	unsigned long last;
+	uint32_t other;
+	int heard;
+
+	if (*store_text(path(QUANTUM, "dev", jid, id)))
+		return 0;
+	for (l = devices(QUANTUM, jid); *l; ) {
+		l = device(l, &other);
+		if (other == id)
+			return 0;
+	}
+	if (sscanf(store_text(about("heard", jid)), "%d %lu", &heard, &last) == 2 &&
+	    last == id && (heard == TWO || heard == OLD))
+		return heard == k;
+	return k == TWO || !reaches(TWO, jid, id) ||
+	    !store_get(path(TWO, "session", jid, id), NULL);
+}
+
+static int
+mixed(const char *jid)
+{
+	const char *l;
+	uint32_t id;
+	int k;
+
+	for (k = TWO; k < KINDS; k++)
+		for (l = devices(k, jid); *l; ) {
+			l = device(l, &id);
+			if ((id != self || strcmp(jid, me)) && reaches(k, jid, id) &&
+			    foreign(k, jid, id))
+				return 1;
+		}
+	return 0;
+}
+
+static int
+beside(int k, const char *to, struct buf *plain, struct buf *x, int *unverified)
+{
+	static struct target who[TARGETS];
+	const char *jid = to, *l;
+	struct buf b = { 0 };
+	size_t total = 0, i;
+	uint32_t id;
+	int reached;
+
+	for (;; jid = me) {
+		for (l = devices(k, jid); *l && total < TARGETS; ) {
+			l = device(l, &id);
+			if ((id == self && !strcmp(jid, me)) || !foreign(k, jid, id))
+				continue;
+			if (reaches(k, jid, id) &&
+			    store_get(path(k, "session", jid, id), NULL)) {
+				who[total].jid = jid;
+				who[total++].id = id;
+			} else if (jid == to && *store_text(path(k, "dev", jid, id)))
+				*unverified += !verified(k, jid, id);
+		}
+		if (jid == me || !strcmp(to, me))
+			break;
+	}
+	if (!total)
+		return 0;
+	reached = classical(k, who, total, plain, &b) > 0;
+	if (b.len) {
+		str(x, "<encrypted xmlns='");
+		str(x, ns[k]);
+		str(x, "'>");
+		str(x, (char *)b.p);
+		str(x, "</encrypted>");
+	}
+	for (i = 0; i < total; i++)
+		used(k, who[i].jid, who[i].id);
+	wipe(&b);
+	return reached;
 }
 
 static int
 transmit(int k, const char *to, const char *body, const char *extra, uint32_t only)
 {
 	static struct target who[TARGETS];
-	struct buf x = { 0 }, plain = { 0 }, left = { 0 }, file = { 0 };
+	struct buf x = { 0 }, plain = { 0 }, left = { 0 }, file = { 0 }, more = { 0 }, old = { 0 };
 	struct room *r = room(to);
 	const char *l, *jid, *end = body && (*body == 1 || *body == 4) ? strchr(body, '\n') : NULL;
 	const char *asked = body, *felt = end && *body == 4 ? end + 1 : NULL, *full;
-	char mid[40], *safe, tags[8 * NAME + JID + 400] = "", was[NAME] = "", said[NAME], *text;
+	char mid[40], *safe, tags[8 * NAME + JID + 400] = "", open[6 * NAME + 200] = "", was[NAME] = "", said[NAME], *text;
 	int change = body && *body == 2, gone = body && *body == 3;
 	unsigned long timer = change ? strtoul(body + 1, NULL, 10) :
 	    strtoul(store_text(about("timer", to)), NULL, 10);
 	uint32_t id;
 	size_t total = 0, reached = 0, had, i, n = crowd(to);
-	int unverified = 0, missing = 0;
+	int unverified = 0, missing = 0, both, weak = 0;
 
 	if (r && public(to))
 		return shout(to, body);
+	if (body && (*body == 1 || *body == 3 || *body == 4) &&
+	    !strncmp(body + 1, "open ", 5)) {
+		ui_note(to, "not sent, that message went out without encryption, so it can only "
+		    "be changed, deleted or reacted to while this chat is not encrypted");
+		return 0;
+	}
+	if (body && *body == 6)
+		asked = ++body;
 	if (end) {
 		snprintf(was, sizeof was, "%.*s", (int)(end - body - 1), body + 1);
 		safe = xmpp_escape(was);
@@ -1932,6 +2097,26 @@ transmit(int k, const char *to, const char *body, const char *extra, uint32_t on
 		wipe(&left);
 		return 1;
 	}
+	both = k == QUANTUM && !r && asked && !only && (omemo_known(to) || !altered(to));
+	if (both)
+		envelope(&plain, to, body, *tags ? tags : extra);
+	if (both)
+		weak = beside(TWO, to, &plain, &more, &unverified);
+	if (both && !change) {
+		str(&old, !felt ? body : *felt ? "/me reacted with " : "/me took a reaction back");
+		if (felt)
+			str(&old, felt);
+		had = more.len;
+		weak |= beside(OLD, to, &old, &more, &unverified);
+		if (more.len > had && (gone || (*was && !felt))) {
+			safe = xmpp_escape(was);
+			snprintf(open, sizeof open, gone ? "<retract xmlns='" RETRACT "' id='%s'/>"
+			    "<fallback xmlns='urn:xmpp:fallback:0' for='" RETRACT "'/>" :
+			    "<replace xmlns='" CORRECT "' id='%s'/>", safe);
+			free(safe);
+		}
+	}
+	wipe(&old);
 	if (body && missing)
 		str(&left, " can't read this, no verified device with usable keys");
 	if (body && (r || omemo_known(to)))
@@ -1941,10 +2126,14 @@ transmit(int k, const char *to, const char *body, const char *extra, uint32_t on
 	if (body && !r && !omemo_known(to))
 		once("blind", to, "1", "this is encrypted, but you didn't verify them yet, so "
 		    "their server could be reading along. /verify when you can");
+	if (weak)
+		once("mixed", to, "1", "they also use an app that only knows normal omemo, so it "
+		    "gets a copy of what you write. that keeps the servers out too, but it is not "
+		    "post-quantum");
 	wipe(&left);
 	if (k == OLD && body)
 		str(&plain, body);
-	else if (k == QUANTUM || asked || extra)
+	else if (!both && (k == QUANTUM || asked || extra))
 		envelope(&plain, to, body, *tags ? tags : extra);
 	reached = k == QUANTUM ? quantum(who, total, to, &plain, &x) :
 	    classical(k, who, total, &plain, &x);
@@ -1954,19 +2143,21 @@ transmit(int k, const char *to, const char *body, const char *extra, uint32_t on
 	if (!reached || !save()) {
 		if (asked)
 			ui_note(to, "not sent, encryption failed, try again");
+		wipe(&more);
 		wipe(&x);
 		wipe(&file);
 		return 0;
 	}
 	xmpp_stanza("<message type='%s' to='%s' id='%s'><encrypted xmlns='%s'>%s"
-	    "</encrypted><encryption xmlns='urn:xmpp:eme:0' name='%s' "
+	    "</encrypted>%s<encryption xmlns='urn:xmpp:eme:0' name='%s' "
 	    "namespace='%s'/>%s%s%s%s%s</message>", r ? "groupchat" : "chat", to, mid,
-	    ns[k], (char *)x.p,
+	    ns[k], (char *)x.p, more.p ? (char *)more.p : "",
 	    title[k], ns[k], asked || extra ? "<store xmlns='urn:xmpp:hints'/>" :
 	    "<no-store xmlns='urn:xmpp:hints'/>", body && !r ?
 	    "<request xmlns='" RECEIPTS "'/>" : "", body ? "<body>This message is encrypted with "
 	    "OMEMO.</body>" : "", body && !r && !strcmp(store_text("seen"), "on") ?
-	    "<markable xmlns='" MARKERS "'/>" : "", k == OLD ? tags : "");
+	    "<markable xmlns='" MARKERS "'/>" : "", k == OLD ? tags : open);
+	wipe(&more);
 	wipe(&x);
 	if (felt) {
 		number_sent(k, to, mid);
@@ -1979,7 +2170,7 @@ transmit(int k, const char *to, const char *body, const char *extra, uint32_t on
 		omemo_fix = was;
 		omemo_timer = timer;
 		ui_message(to, NULL, number_sent(k, to, mid)->number,
-		    UI_MINE | (k ? UI_CLASSIC : 0), full);
+		    UI_MINE | (k || weak ? UI_CLASSIC : 0), full);
 		omemo_id = omemo_fix = "";
 		omemo_timer = 0;
 	} else if (change) {
@@ -2014,7 +2205,7 @@ early(int k, const char *jid, uint32_t id)
 }
 
 static int
-ready(int k, const char *jid)
+prepared(int k, const char *jid, int others)
 {
 	struct ask *a = ask(k, jid, 0);
 	const char *l;
@@ -2025,7 +2216,7 @@ ready(int k, const char *jid)
 		return 0;
 	for (l = devices(k, jid); *l; ) {
 		l = device(l, &id);
-		if (id == self && !strcmp(jid, me))
+		if ((id == self && !strcmp(jid, me)) || (others && !foreign(k, jid, id)))
 			continue;
 		again = early(k, jid, id);
 		if ((!again && usable(k, jid, id)) ||
@@ -2035,6 +2226,12 @@ ready(int k, const char *jid)
 		waiting += a->pending;
 	}
 	return !waiting;
+}
+
+static int
+ready(int k, const char *jid)
+{
+	return prepared(k, jid, 0);
 }
 
 static int
@@ -2066,12 +2263,17 @@ sessions(int k, const char *jid)
 static int
 person(const char *jid, int alone)
 {
-	struct ask *a = ask(QUANTUM, jid, 0);
+	struct ask *a;
 	const char *l;
 	unsigned long last;
 	uint32_t id;
 	int k, waiting = 0;
 
+	for (k = TWO; alone && k < KINDS; k++) {
+		ask(k, jid, 0);
+		ask(k, me, 0);
+	}
+	a = ask(QUANTUM, jid, 0);
 	if (a && a->pending)
 		return WAIT;
 	if (alone && *store_text(about("older", jid))) {
@@ -2083,8 +2285,12 @@ person(const char *jid, int alone)
 			    "those are used");
 		}
 	}
-	if (!a || a->bad || (alone ? newest(jid) : hybrid(jid)))
-		return ready(QUANTUM, jid) & ready(QUANTUM, me) ? QUANTUM : WAIT;
+	if (!a || a->bad || (alone ? newest(jid) : hybrid(jid))) {
+		waiting = !ready(QUANTUM, jid) | !ready(QUANTUM, me);
+		for (k = TWO; alone && !waiting && k < KINDS; k++)
+			waiting = !prepared(k, jid, 1) | !prepared(k, me, 1);
+		return waiting ? WAIT : QUANTUM;
+	}
 	for (k = TWO; k < KINDS; k++)
 		waiting |= !ready(k, jid) | !ready(k, me);
 	if (waiting)
@@ -2124,7 +2330,7 @@ omemo_quantum(const char *to)
 	n = crowd(jid);
 	for (i = 0; i < n && (room(jid) ? hybrid(people[i]) : newest(people[i])); i++)
 		;
-	return n && i == n;
+	return n && i == n && (room(jid) || !mixed(jid));
 }
 
 int
@@ -2258,7 +2464,7 @@ agreed(const char *jid)
 {
 	const char *s = store_text(about("clear", jid));
 
-	return *s == '2' || (*s && keyless(jid));
+	return *s == '2' || *s == '3' || (*s && keyless(jid));
 }
 
 static void
@@ -2328,20 +2534,23 @@ kick(const char *jid)
 
 	for (p = &letters; (l = *p); ) {
 		since = l->turn;
+		person = !room(l->to) && strcmp(l->to, me);
 		if (l->shut || (!all && strcmp(l->to, jid) && !room(l->to)) ||
-		    sent[(numbered + 1) % RECENT].box || (k = route(l->to)) == WAIT) {
+		    sent[(numbered + 1) % RECENT].box ||
+		    (k = person && chosen(l->to) ? OLD : route(l->to)) == WAIT) {
 			p = &l->next;
 			continue;
 		}
-		if (!room(l->to) && strcmp(l->to, me) && doubted(k, l->to)) {
+		if (person && !chosen(l->to) && doubted(k, l->to)) {
 			back(l->to);
 			hold(l);
 			p = &l->next;
 			continue;
 		}
-		person = !room(l->to) && strcmp(l->to, me);
 		kind = k;
-		if (!room(l->to) && failed(k, l->to))
+		if (person && chosen(l->to))
+			kind = KINDS;
+		else if (!room(l->to) && failed(k, l->to))
 			kind = LOST;
 		else if (person && !sessions(k, l->to))
 			kind = left(l->to);
@@ -2352,6 +2561,14 @@ kick(const char *jid)
 		lost = kind == LOST;
 		open = kind == KINDS;
 		if (open ? !agreed(l->to) : k == QUANTUM && (kind == TWO || kind == OLD)) {
+			if (!open && !omemo_known(l->to) && !altered(l->to) &&
+			    !*store_text(about("older", l->to))) {
+				back(l->to);
+				put(about("older", l->to), "1");
+				ui_note(l->to, "their post-quantum keys are gone, so the older "
+				    "omemo is used from here on. that is still encrypted");
+				continue;
+			}
 			unkeyed(l, !open);
 			p = &l->next;
 			continue;
@@ -2712,7 +2929,7 @@ omemo_tick(void)
 		}
 	for (a = asks; a; a = a->next)
 		if (a->pending && now - a->at > PATIENCE) {
-			if (!a->failed++)
+			if (failing(a))
 				ui_note(a->jid, a->kind < KINDS ? "no answer about their devices" :
 				    "no answer from the group");
 			a->pending = 0;
@@ -3246,7 +3463,7 @@ answered(struct node *n)
 		snprintf(why, sizeof why, "could not get %s: %s", a->id ?
 		    "a device's keys" : "the device list", strchr(i->name, ' ') ?
 		    strchr(i->name, ' ') + 1 : "");
-		if (!a->failed++)
+		if (failing(a))
 			ui_note(jid, why);
 		a->bad = 1;
 	} else {
@@ -3309,7 +3526,7 @@ when(const char *s)
 }
 
 static int
-opened(const uchar *plain, size_t len, const char *from, const char *to,
+opened(int k, const uchar *plain, size_t len, const char *from, const char *to,
     time_t stamp, struct node **out)
 {
 	struct node *n = xmpp_parse((const char *)plain, len), *c;
@@ -3334,9 +3551,12 @@ opened(const uchar *plain, size_t len, const char *from, const char *to,
 	}
 	if (!stamp)
 		stamp = now;
-	ok = content == 1 && sender == 1 && target == 1 && times == 1 && at &&
-	    at <= now + SKEW && at <= stamp + SKEW && stamp <= at + SKEW;
-	return ok;
+	ok = content == 1 && sender == 1 &&
+	    (target == 1 || (!target && k != QUANTUM && !room(to)));
+	if (!times && k != QUANTUM)
+		return ok;
+	return ok && times == 1 && at && at <= now + SKEW && at <= stamp + SKEW &&
+	    stamp <= at + SKEW;
 }
 
 static const void *
@@ -3540,9 +3760,8 @@ retracts(int k, struct node *m, struct node *content, const char *body)
 }
 
 static void
-feels(const char *place, const char *who, int mine, struct node *n)
+feels(const char *place, const char *who, int mine, const char *id, struct node *n)
 {
-	const char *id = node_attr(n, "id");
 	char text[128] = "";
 
 	if (!*id || strlen(id) >= NAME || strpbrk(id, "\t\n\v"))
@@ -3627,7 +3846,7 @@ deliver(int k, const char *from, const char *to, uint32_t sid, struct node *m,
 	}
 	if (felt) {
 		if (ok)
-			feels(place, r && !mine ? from : NULL, mine, felt);
+			feels(place, r && !mine ? from : NULL, mine, node_attr(felt, "id"), felt);
 		body = NULL;
 	}
 	c = k == OLD ? NULL : node_get(node_get(content, META " file"), META " name");
@@ -3672,6 +3891,26 @@ deliver(int k, const char *from, const char *to, uint32_t sid, struct node *m,
 		transmit(k, from, NULL, NULL, sid);
 	wipe(&file);
 	publish(k);
+}
+
+static int
+meant(int k, struct node *enc)
+{
+	struct node *hdr = kid(enc, k, "header"), *keys, *n;
+	char jid[JID + 1], tag[NAME];
+	uint32_t rid;
+
+	snprintf(tag, sizeof tag, "%s key", ns[k]);
+	for (keys = !hdr || k == OLD ? hdr : hdr->child; keys;
+	    keys = k == OLD ? NULL : keys->next) {
+		if (k != OLD && (!bare(jid, node_attr(keys, "jid")) || strcmp(jid, me)))
+			continue;
+		for (n = keys->child; n; n = n->next)
+			if (!strcmp(n->name, tag) && number(node_attr(n, "rid"), &rid) &&
+			    rid == self)
+				return 1;
+	}
+	return 0;
 }
 
 static void
@@ -3747,7 +3986,7 @@ takeclassic(int k, struct node *enc, const char *from, const char *to, time_t st
 		if (ok)
 			plain.p[plain.len = size] = 0;
 		if (ok && k == TWO) {
-			ok = opened(plain.p, plain.len, from, to, stamp, &env);
+			ok = opened(k, plain.p, plain.len, from, to, stamp, &env);
 			body = node_get(node_get(env, SCE " content"), "jabber:client body");
 			if (!body)
 				body = node_get(node_get(env, SCE " content"), SCE " body");
@@ -3898,7 +4137,7 @@ take(struct node *enc, const char *from, const char *to, time_t stamp)
 		goto end;
 	}
 	p = bytes(field(r.value, "Plain"), &len);
-	ok = opened(p, len, from, to, stamp, &env);
+	ok = opened(QUANTUM, p, len, from, to, stamp, &env);
 	p = bytes(field(r.value, "Session"), &len);
 	store_put(name("session", from, sid), p, len);
 	used(QUANTUM, from, sid);
@@ -4304,12 +4543,25 @@ static void
 overt(const char *from, const char *to, struct node *m, time_t stamp)
 {
 	struct node *body = node_get(m, "jabber:client body");
-	const char *place = strcmp(to, me) ? to : from, *id = node_attr(m, "id");
-	char mid[40], line[NAME], shown[NAME + 8], *safe;
-	int mine = !strcmp(from, me), agreed = *store_text(about("clear", from)) != 0;
+	struct node *gone = node_get(m, RETRACT " retract"),
+	    *felt = node_get(m, REACT " reactions");
+	const char *place = strcmp(to, me) ? to : from, *id = node_attr(m, "id"),
+	    *was = node_attr(gone ? gone : felt ? felt : node_get(m, CORRECT " replace"), "id");
+	char mid[40], line[NAME], shown[NAME + 8], old[NAME + 8] = "", *safe;
+	int mine = !strcmp(from, me), agreed = *store_text(about("clear", from)) != 0,
+	    near = mine || omemo_known(from) || *store_text(about("ok", from)),
+	    open = near && (keyless(place) || *store_text(about("clear", place)));
 
-	if (!body || !*body->text || node_get(m, RETRACT " retract") ||
-	    node_get(m, REACT " reactions"))
+	if (near && *was && strlen(was) < NAME - 5 && !strpbrk(was, "\t\n\v"))
+		snprintf(old, sizeof old, "open %s", was);
+	if (gone || felt) {
+		if (open && *old && gone)
+			ui_gone(place, NULL, mine, old);
+		else if (open && *old)
+			feels(place, NULL, mine, old, felt);
+		return;
+	}
+	if (!body || !*body->text)
 		return;
 	if (!strchr(from, '@')) {
 		snprintf(line, sizeof line, "says: %s", body->text);
@@ -4318,7 +4570,7 @@ overt(const char *from, const char *to, struct node *m, time_t stamp)
 	}
 	if (strlen(id) >= NAME || strpbrk(id, "\t\n\v"))
 		id = "";
-	if (*id && (mine || omemo_known(from) || *store_text(about("ok", from)))) {
+	if (*id && near) {
 		if (twice(place, id, body->text))
 			return;
 		save();
@@ -4326,9 +4578,10 @@ overt(const char *from, const char *to, struct node *m, time_t stamp)
 	snprintf(shown, sizeof shown, "open %s", id);
 	omemo_when = stamp;
 	omemo_id = shown;
+	omemo_fix = old;
 	ui_message(place, NULL, 0, UI_OPEN | UI_UNVERIFIED |
 	    (mine ? UI_MINE : 0), body->text);
-	omemo_id = "";
+	omemo_id = omemo_fix = "";
 	if (mine || !agreed || !*id || !node_get(m, RECEIPTS " request"))
 		return;
 	label(mid, sizeof mid, 0);
@@ -4355,7 +4608,7 @@ omemo_handle(struct node *n)
 	static char bounced[64];
 	char from[JID + 1], to[JID + 1], id[JID + 1], why[128], line[NAME], *host;
 	time_t stamp = 0;
-	int k;
+	int k, best;
 	struct sent *s;
 	struct room *r = NULL, *g;
 
@@ -4445,12 +4698,16 @@ omemo_handle(struct node *n)
 		}
 		return;
 	}
-	for (k = 0; k < KINDS; k++)
-		if ((enc = kid(m, k, "encrypted"))) {
-			k == QUANTUM ? take(enc, from, to, stamp) :
-			    takeclassic(k, enc, from, to, stamp);
-			return;
-		}
+	for (k = 0, best = KINDS; k < KINDS; k++)
+		if ((enc = kid(m, k, "encrypted")) && (best == KINDS ||
+		    (!meant(best, kid(m, best, "encrypted")) && meant(k, enc))))
+			best = k;
+	if (best < KINDS) {
+		enc = kid(m, best, "encrypted");
+		best == QUANTUM ? take(enc, from, to, stamp) :
+		    takeclassic(best, enc, from, to, stamp);
+		return;
+	}
 	overt(from, to, m, stamp);
 	mark(OLD, from, node_attr(node_get(m, RECEIPTS " received"), "id"), DELIVERED);
 	mark(OLD, from, node_attr(node_get(m, MARKERS " displayed"), "id"), SEEN);
@@ -4785,15 +5042,20 @@ omemo_clear(const char *who)
 void
 omemo_plain(const char *who, int on)
 {
-	char jid[JID + 1];
+	char jid[JID + 1], line[700];
+	int gone;
 
 	if (!bare(jid, who) || !strchr(jid, '@') || !strcmp(jid, me) || omemo_room(jid))
 		return;
-	if (on && !keyless(jid) && strcmp(store_text(about("once/gone", jid)), "1")) {
-		ui_note(jid, "their app can encrypt, so what you write stays encrypted");
+	gone = !strcmp(store_text(about("once/gone", jid)), "1");
+	if (on == 1 && !keyless(jid) && !gone) {
+		snprintf(line, sizeof line, "their app can encrypt. without it your server and "
+		    "theirs can read everything you write here. if you want that anyway: "
+		    "/plain %.400s yes", jid);
+		ui_note(jid, line);
 		return;
 	}
-	put(about("clear", jid), !on ? "" : keyless(jid) ? "1" : "2");
+	put(about("clear", jid), !on ? "" : keyless(jid) ? "1" : gone ? "2" : "3");
 	if (!save())
 		return;
 	ui_plain(jid, on ? 2 : 0);

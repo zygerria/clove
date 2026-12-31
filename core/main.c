@@ -1450,7 +1450,8 @@ ui_message(const char *chat, const char *who, unsigned long number, int flags,
 		clean(omemo_id);
 		putchar('\t');
 		clean(omemo_fix);
-		printf("\t%s\t%lu\n", file_link(text) ? sort(name)->name : "", linked + 1);
+		printf("\t%s\t%lu\n", file_link(text) ? sort(name)->name : "",
+		    file_link(text) ? linked + 1 : 0);
 	}
 	if (screen_on) {
 		printf("m\t%s\t%s\t%s\t%lu\t%d\t%lu\t", stamp(), chat, who ? who : "",

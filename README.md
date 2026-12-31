@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo.svg" width="96" alt=""></p>
 <h1 align="center">clove</h1>
-<p align="center">private xmpp chat and voice calls in your terminal, over i2p, tor or clearnet.<br>no phone number, no company in the middle.</p>
+<p align="center">private xmpp chat and voice calls in your terminal, over i2p, tor or clearnet.</p>
 <p align="center"><a href="#install">install</a> · <a href="#your-first-chat">your first chat</a> · <a href="#before-you-rely-on-it">before you rely on it</a></p>
 
 ![clove: a chat with a picture, an incoming call, and a look through the themes](docs/demo.gif)

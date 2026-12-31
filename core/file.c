@@ -788,6 +788,11 @@ file_send(const char *to, const char *path)
 		return;
 	}
 	finish();
+	if (omemo_clear(to)) {
+		ui_note("", "not sent, clove only sends files encrypted and their app can't do "
+		    "that. a link to a file works");
+		return;
+	}
 	if (!strncmp(path, "~/", 2) && home)
 		snprintf(full, sizeof full, "%s%s", home, path + 1);
 	else

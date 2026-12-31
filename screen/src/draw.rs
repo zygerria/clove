@@ -889,6 +889,8 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
             _ if app.blocked.contains(&c.name) => "blocked, /unblock".fg(t.warn),
             _ if c.public => "public, not encrypted, anybody can read it".fg(t.warn).bold(),
             _ if c.group => "private group".fg(t.dim),
+            _ if app.bare.get(&c.name) == Some(&true) => "not encrypted".fg(t.warn).bold(),
+            _ if app.bare.contains_key(&c.name) => "their app can't encrypt".fg(t.warn),
             _ if app.known.contains(&c.name) => "verified".fg(t.dim),
             _ => "not verified, /verify".fg(t.warn),
         };
@@ -903,7 +905,11 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
         let used = app.name(&c.name).width().max(c.name.width()).max(long) as u16 + PICTURE.0 + 4;
         app.spot = header(f, app, inside, &c.name, app.name(&c.name), state, lit);
         let mut all = vec![("≡ menu", "/menu", Style::new().bg(t.mark).fg(t.accent).bold())];
-        if !c.group && !app.known.contains(&c.name) && !app.blocked.contains(&c.name) {
+        if !c.group && app.bare.contains_key(&c.name) && !app.blocked.contains(&c.name) {
+            if app.bare.get(&c.name) == Some(&false) {
+                all.push(("write anyway", "/plain", fill(t.warn)));
+            }
+        } else if !c.group && !app.known.contains(&c.name) && !app.blocked.contains(&c.name) {
             all.push(("verify", "/verify", fill(t.warn)));
         } else if !c.group && app.call.is_none() {
             all.push(("♪ call", "/call", fill(t.accent)));
@@ -932,8 +938,9 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
     };
     let mut block = if t.rise == Color::Reset { frame(t, String::new(), false) } else { Block::new() };
     if !tall && app.at > 0 {
-        let title = if c.public { format!("not encrypted: {title}") } else { title };
-        let shade = if c.public { t.warn } else if lit { t.accent } else { t.dim };
+        let open = c.public || app.bare.get(&c.name) == Some(&true);
+        let title = if open { format!("not encrypted: {title}") } else { title };
+        let shade = if open { t.warn } else if lit { t.accent } else { t.dim };
         block = block.title(Line::from(format!(" {} ", cut(&title, area.width.saturating_sub(4) as usize))).fg(shade).bold());
     }
     let (mut rows, mut seen, mut arts) = (Vec::new(), Vec::new(), Vec::new());
@@ -1036,6 +1043,7 @@ fn typing<W: Write>(f: &mut Frame, app: &App<W>, area: Rect, rows: Vec<String>, 
         _ if app.page.as_ref().is_some_and(|p| p.typing.is_some()) => "enter saves, esc keeps the old one".into(),
         _ if app.edit.is_some() => "changing your message, esc to stop".into(),
         Mode::Insert if app.chats[app.at].public => format!("not encrypted, anybody can read it, to {}", app.name(&app.chats[app.at].name)),
+        Mode::Insert if app.bare.get(&app.chats[app.at].name) == Some(&true) => format!("not encrypted, to {}", app.name(&app.chats[app.at].name)),
         Mode::Insert if app.at > 0 => format!("to {}", app.name(&app.chats[app.at].name)),
         Mode::Insert => "start a chat".into(),
         Mode::Normal => "normal, i to type".into(),

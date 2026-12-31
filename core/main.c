@@ -999,7 +999,7 @@ static void
 trim(void)
 {
 	static const char *const keep[] = { "name", "domain", "host", "pass", "plain", "route", "stun",
-		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "room/",
+		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "clear/", "room/",
 		"open/", "log/",
 		"pq/key/", "o2/key/", "o0/key/" };
 	const char *k = NULL, *next;
@@ -1677,6 +1677,16 @@ contacts(const char *addr)
 			    (int)strcspn(s, "/"), s) < (int)sizeof key && *store_text(key))
 				printf("c\t%s\t0\ng\t%s\t0\n", key + 3, key + 3);
 		}
+	while ((k = store_next("ok/", k))) {
+		for (i = 1; i < 4; i++)
+			if (snprintf(key, sizeof key, "%s%s/", from[i], k + 3) >=
+			    (int)sizeof key || store_next(key, NULL))
+				break;
+		if (i == 4 && !omemo_room(k + 3))
+			printf("c\t%s\t0\ng\t%s\t0\n", k + 3, k + 3);
+	}
+	while ((k = store_next("clear/", k)))
+		printf("%%\t%s\t2\n", k + 6);
 	while ((k = store_next("name/", k)))
 		printf("a\t%s\t%s\n", k + 5, store_text(k));
 	while ((k = store_next("mute/", k)))
@@ -1992,6 +2002,13 @@ trust(const char *who, const char *print, int on)
 }
 
 void
+ui_plain(const char *chat, int state)
+{
+	if (screen_on)
+		printf("%%\t%s\t%d\n", chat, state);
+}
+
+void
 ui_known(const char *chat)
 {
 	start(chat);
@@ -2148,6 +2165,11 @@ command(void)
 		omemo_keys(who);
 	else if (!strncmp(line, "/verify ", 8) && rest)
 		trust(who, rest, 1);
+	else if (!strncmp(line, "/plain ", 7) && strchr(who, '@')) {
+		if (!rest || strcmp(rest, "off"))
+			allow(who);
+		omemo_plain(who, !rest || strcmp(rest, "off"));
+	}
 	else if (!strcmp(line, "/link"))
 		give();
 	else if (!strncmp(line, "/pair ", 6) && rest) {
@@ -2224,7 +2246,7 @@ command(void)
 	    (!file_preview(who, rest) && !omemo_send(who, rest))))
 		puts("use: name@server message, /keys name@server, "
 		    "/verify name@server fingerprint, /unverify name@server "
-		    "fingerprint, /link, /pair name@server keys, /forget fingerprint, /block name@server, "
+		    "fingerprint, /plain name@server, /plain name@server off, /link, /pair name@server keys, /forget fingerprint, /block name@server, "
 		    "/unblock name@server, /timer name@server 1 week, /seen on, /seen off, /seen name@server, "
 		    "/create group@server, /join group@server, /public group@server name, "
 		    "/leave group@server, "

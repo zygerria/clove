@@ -86,7 +86,7 @@ struct sent {
 struct chat {
 	struct chat *next;
 	char jid[JID + 1], *id;
-	int kind, unverified, blind;
+	int kind;
 	uint32_t sid;
 };
 
@@ -157,6 +157,7 @@ static size_t open_asks;
 static int publishing[KINDS], checked[KINDS], configured[KINDS], caught, leaving;
 static time_t started, wiped;
 
+static int twice(const char *from, const char *id, const char *body);
 static void kick(const char *jid);
 static void expire(void);
 static int hybrid(const char *jid);
@@ -1152,6 +1153,40 @@ readable(int k, char *out, const char *print, const uchar *pin)
 	return 1;
 }
 
+static void
+once(const char *what, const char *jid, const char *value, const char *text)
+{
+	char key[NAME];
+
+	snprintf(key, sizeof key, "once/%s/%s", what, jid);
+	if (!strcmp(store_text(key), value))
+		return;
+	put(key, value);
+	if (text)
+		ui_note(jid, text);
+}
+
+static void
+changed(const char *jid, uint32_t id, const char *print)
+{
+	char what[32];
+
+	snprintf(what, sizeof what, "changed-%lu", (unsigned long)id);
+	once(what, jid, print, "a device's keys changed, someone may be in the middle. "
+	    "nothing goes to it, and what it sends is not shown");
+}
+
+static int
+keyless(const char *jid)
+{
+	int k;
+
+	for (k = 0; k < KINDS; k++)
+		if (store_next(keyname(k, jid, ""), NULL))
+			return 0;
+	return !*store_text(about("pair", jid));
+}
+
 static int
 paired(const char *jid, const char *hex)
 {
@@ -1226,16 +1261,23 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 	int shown, was = 1;
 
 	if ((*old && strcmp(old, print)) || (key && more && memcmp(key + 1, pin, PIN))) {
-		ui_note(jid, "a device's keys changed, someone may be in the middle");
+		changed(jid, id, print);
 		return 0;
 	}
 	if (!*old && crowded(k, jid)) {
-		ui_note(jid, "too many devices, a new one is ignored");
+		once("crowd", jid, "1", "too many devices, new ones are ignored");
 		return 0;
 	}
 	if (!learn)
 		return 1;
 	if (!key) {
+		if (keyless(jid))
+			ui_plain(jid, 0);
+		if (*store_text(about("clear", jid))) {
+			put(about("clear", jid), "");
+			ui_note(jid, "their app can encrypt now, so from here on what you "
+			    "write is encrypted");
+		}
 		if (more)
 			memcpy(buf + 1, pin, PIN);
 		shown = readable(k, hex, print, pin);
@@ -1244,12 +1286,12 @@ known(int k, const char *jid, uint32_t id, const char *print, const uchar *pin,
 			was = omemo_known(jid);
 		}
 		store_put(keyname(k, jid, print), buf, 1 + more);
-		if (shown) {
+		if (shown && (*buf != 't' ||
+		    !strcmp(store_text("people"), "wait until verified"))) {
 			snprintf(line, sizeof line, "new device%s, %s: %s",
 			    k ? " (not post-quantum)" : "", *buf == 'v' ?
-			    "verified, its keys are the ones in the link" : *buf == 't' &&
-			    strcmp(store_text("people"), "wait until verified") ?
-			    "not verified yet" : "it gets nothing until you verify it", hex);
+			    "verified, its keys are the ones in the link" :
+			    "it gets nothing until you verify it", hex);
 			ui_note(jid, line);
 		}
 	}
@@ -1734,26 +1776,37 @@ static int
 shout(const char *to, const char *body)
 {
 	char mid[40], id[48], *safe;
+	int group = public(to);
 
 	if (!body)
 		return 0;
 	if (*body >= 1 && *body <= 4) {
-		ui_note(to, "not sent, in a public group nothing can be changed, deleted or "
-		    "reacted to, and nothing disappears");
+		ui_note(to, group ? "not sent, in a public group nothing can be changed, "
+		    "deleted or reacted to, and nothing disappears" : "not sent, without "
+		    "encryption nothing can be changed, deleted or reacted to, and nothing "
+		    "disappears");
+		return 0;
+	}
+	if (!group && !strncmp(body, "aesgcm://", 9)) {
+		ui_note(to, "file not sent, its key would go out without encryption");
 		return 0;
 	}
 	if (*body == 5)
 		body = answers(NULL, 0, to, body);
 	label(mid, sizeof mid, 1);
+	if (!group)
+		twice(to, mid, body);
 	if (!save())
 		return 0;
 	safe = xmpp_escape(body);
-	xmpp_stanza("<message type='groupchat' to='%s' id='%s'><body>%s</body></message>",
-	    to, mid, safe);
+	xmpp_stanza("<message type='%s' to='%s' id='%s'><body>%s</body>%s</message>",
+	    group ? "groupchat" : "chat", to, mid, safe,
+	    group ? "" : "<request xmlns='" RECEIPTS "'/>");
 	free(safe);
 	snprintf(id, sizeof id, "open %s", mid);
 	omemo_id = id;
-	ui_message(to, NULL, number_sent(QUANTUM, to, mid)->number, UI_MINE | UI_OPEN, body);
+	ui_message(to, NULL, number_sent(group ? QUANTUM : OLD, to, mid)->number,
+	    UI_MINE | UI_OPEN, body);
 	omemo_id = "";
 	return 1;
 }
@@ -1879,18 +1932,15 @@ transmit(int k, const char *to, const char *body, const char *extra, uint32_t on
 		wipe(&left);
 		return 1;
 	}
-	if (body && unverified + missing * TARGETS != chat_with(to)->unverified) {
-		chat_with(to)->unverified = unverified + missing * TARGETS;
-		if (missing) {
-			str(&left, " can't read this, no verified device with usable keys");
-			ui_note(to, (char *)left.p);
-		} else if (unverified)
-			ui_note(to, "unverified devices don't get your messages, "
-			    "/verify shows them");
-	}
-	if (body && !r && !omemo_known(to) && !chat_with(to)->blind++)
-		ui_note(to, "this is encrypted, but you didn't verify them yet, so their "
-		    "server could be reading along. /verify when you can");
+	if (body && missing)
+		str(&left, " can't read this, no verified device with usable keys");
+	if (body && (r || omemo_known(to)))
+		once("others", to, missing ? (char *)left.p : unverified ? "1" : "", missing ?
+		    (char *)left.p : unverified ? "unverified devices don't get your "
+		    "messages, /verify shows them" : NULL);
+	if (body && !r && !omemo_known(to))
+		once("blind", to, "1", "this is encrypted, but you didn't verify them yet, so "
+		    "their server could be reading along. /verify when you can");
 	wipe(&left);
 	if (k == OLD && body)
 		str(&plain, body);
@@ -2156,6 +2206,31 @@ failed(int k, const char *jid)
 	return a != NULL;
 }
 
+static int
+sessions(int k, const char *jid)
+{
+	const char *l;
+	uint32_t id;
+
+	for (l = devices(k, jid); *l; ) {
+		l = device(l, &id);
+		if (reaches(k, jid, id) && store_get(path(k, "session", jid, id), NULL))
+			return 1;
+	}
+	return 0;
+}
+
+static void
+unkeyed(struct letter *l)
+{
+	if (!l->told)
+		ui_plain(l->to, 1);
+	l->told = l->late = 1;
+	once("plain", l->to, "1", "their app can't get encrypted messages, so this waits. maybe "
+	    "omemo is only turned off there. /plain lets you write without encryption, but then "
+	    "your server and theirs can read everything");
+}
+
 static void
 hold(struct letter *l)
 {
@@ -2177,7 +2252,7 @@ static void
 kick(const char *jid)
 {
 	struct letter **p, *l;
-	int all = !strcmp(jid, me), k, lost, ok;
+	int all = !strcmp(jid, me), k, i, lost, ok, person, open;
 
 	for (p = &letters; (l = *p); ) {
 		since = l->turn;
@@ -2191,7 +2266,23 @@ kick(const char *jid)
 			p = &l->next;
 			continue;
 		}
+		person = !room(l->to) && strcmp(l->to, me);
+		open = person && keyless(l->to);
 		lost = !room(l->to) && failed(k, l->to);
+		for (i = 0; open && i < KINDS; i++)
+			lost |= failed(i, l->to);
+		if (!lost && open && !*store_text(about("clear", l->to))) {
+			unkeyed(l);
+			p = &l->next;
+			continue;
+		}
+		if (!lost && person && !open && !sessions(k, l->to)) {
+			if (!l->late++)
+				ui_note(l->to, "their app has no encryption keys that work right "
+				    "now, this waits and is tried again");
+			p = &l->next;
+			continue;
+		}
 		if (lost && net_i2p(l->to) == net_i2p(me)) {
 			if (!l->late++)
 				ui_note(l->to, "could not look up their devices, this waits and "
@@ -2203,7 +2294,8 @@ kick(const char *jid)
 			ui_note(l->to, "not sent. one of you is on an i2p server and the other is not, "
 			    "those usually can't reach each other");
 		omemo_box = l->box;
-		ok = !lost && transmit(k, l->to, l->text, NULL, 0);
+		ok = !lost && (open ? shout(l->to, l->text) :
+		    transmit(k, l->to, l->text, NULL, 0));
 		omemo_box = 0;
 		if (!ok) {
 			ui_waiting(l->to, l->box, NULL);
@@ -2469,8 +2561,8 @@ walled(struct sent *s, struct node *m)
 	unkeep(s);
 	l->shut = l->told = 1;
 	ui_waiting(s->to, s->letter, NULL);
-	ui_note(s->to, "their server refuses messages from people they didn't accept yet. "
-	    "this waits and goes out again once they accept you");
+	once("walled", s->to, "1", "their server refuses messages from people they didn't "
+	    "accept yet. this waits and goes out again once they accept you");
 	return 1;
 }
 
@@ -3065,8 +3157,10 @@ answered(struct node *n)
 		kick(jid);
 		return;
 	}
-	if ((i = node_get(n, "jabber:client error")) && (i = i->child) &&
-	    strcmp(i->name, ERRORS " item-not-found")) {
+	missing = !strcmp(reason(n), "item-not-found") || (!a->id && keyless(jid) &&
+	    (!strcmp(reason(n), "service-unavailable") ||
+	    !strcmp(reason(n), "feature-not-implemented")));
+	if ((i = node_get(n, "jabber:client error")) && (i = i->child) && !missing) {
 		snprintf(why, sizeof why, "could not get %s: %s", a->id ?
 		    "a device's keys" : "the device list", strchr(i->name, ' ') ?
 		    strchr(i->name, ' ') + 1 : "");
@@ -3076,8 +3170,6 @@ answered(struct node *n)
 	} else {
 		a->failed = 0;
 	}
-	missing = node_get(node_get(n, "jabber:client error"),
-	    ERRORS " item-not-found") != NULL;
 	items = ok ? node_get(node_get(n, PUBSUB " pubsub"), PUBSUB " items") : NULL;
 	k = a->kind;
 	if (!a->id) {
@@ -3097,7 +3189,7 @@ answered(struct node *n)
 		} else if (!bundle || !(k == QUANTUM ? build(jid, a->id, bundle) :
 		    buildclassic(k, jid, a->id, bundle))) {
 			if (!a->early || !usable(k, jid, a->id))
-				ui_note(jid, "a device has no usable keys, skipped");
+				once("broken", jid, "1", "a device has no usable keys, skipped");
 		} else if (a->heal) {
 			transmit(k, jid, NULL, NULL, a->id);
 		}
@@ -3534,7 +3626,7 @@ takeclassic(int k, struct node *enc, const char *from, const char *to, time_t st
 	}
 	print = store_text(path(k, "dev", from, sid));
 	if (!*print && crowded(k, from)) {
-		ui_note(chat, "too many devices, a new one is ignored");
+		once("crowd", chat, "1", "too many devices, new ones are ignored");
 		return;
 	}
 	if (*print)
@@ -3548,8 +3640,10 @@ takeclassic(int k, struct node *enc, const char *from, const char *to, time_t st
 		    data.p, data.len, *print ? pinned + 1 : NULL, identity + 1, key, &size);
 		again |= r == CLASSIC_AGAIN;
 	}
-	if (r == CLASSIC_CHANGED)
-		ui_note(chat, "a device's keys changed, someone may be in the middle");
+	if (r == CLASSIC_CHANGED) {
+		fingerprint(now, identity);
+		changed(chat, sid, now);
+	}
 	if (r < CLASSIC_OK) {
 		if (r != CLASSIC_CHANGED && !again) {
 			ui_note(chat, "a message could not be read");
@@ -3718,7 +3812,7 @@ take(struct node *enc, const char *from, const char *to, time_t stamp)
 	identity = bytes(field(r.value, "Identity"), &len);
 	fingerprint(print, identity);
 	if (strcmp(print, infos[i] ? first : store_text(name("dev", from, sid)))) {
-		ui_note(chat, "a device's keys changed, someone may be in the middle");
+		changed(chat, sid, print);
 		goto end;
 	}
 	p = bytes(field(r.value, "Plain"), &len);
@@ -4124,6 +4218,54 @@ omemo_group(const char *what, const char *where, const char *who)
 	}
 }
 
+static void
+overt(const char *from, const char *to, struct node *m, time_t stamp)
+{
+	struct node *body = node_get(m, "jabber:client body");
+	const char *place = strcmp(to, me) ? to : from, *id = node_attr(m, "id");
+	char mid[40], line[NAME], shown[NAME + 8], *safe;
+	int mine = !strcmp(from, me), agreed = *store_text(about("clear", from)) != 0;
+
+	if (!body || !*body->text || node_get(m, RETRACT " retract") ||
+	    node_get(m, REACT " reactions"))
+		return;
+	if (!strchr(from, '@')) {
+		snprintf(line, sizeof line, "says: %s", body->text);
+		ui_note(from, line);
+		return;
+	}
+	if (strlen(id) >= NAME || strpbrk(id, "\t\n\v"))
+		id = "";
+	if (*id && (mine || omemo_known(from) || *store_text(about("ok", from)))) {
+		if (twice(place, id, body->text))
+			return;
+		save();
+	}
+	snprintf(shown, sizeof shown, "open %s", id);
+	omemo_when = stamp;
+	omemo_id = shown;
+	ui_message(place, NULL, 0, UI_OPEN | UI_UNVERIFIED |
+	    (mine ? UI_MINE : 0), body->text);
+	omemo_id = "";
+	if (mine || !agreed || !*id || !node_get(m, RECEIPTS " request"))
+		return;
+	label(mid, sizeof mid, 0);
+	safe = xmpp_escape(id);
+	xmpp_stanza("<message type='chat' to='%s' id='%s'><received xmlns='" RECEIPTS
+	    "' id='%s'/><store xmlns='urn:xmpp:hints'/></message>", from, mid, safe);
+	free(safe);
+}
+
+static int
+awaited(const char *jid)
+{
+	struct letter *l;
+
+	for (l = letters; l && strcmp(l->to, jid); l = l->next)
+		;
+	return l || *store_text(about("clear", jid));
+}
+
 void
 omemo_handle(struct node *n)
 {
@@ -4152,9 +4294,9 @@ omemo_handle(struct node *n)
 		for (k = 0; k < KINDS; k++)
 			if (!strcmp(node_attr(c, "node"), lists[k]) && c->child &&
 			    bare(from, *node_attr(n, "from") ? node_attr(n, "from") : me) &&
-			    (!strcmp(from, me) || *devices(k, from))) {
+			    (!strcmp(from, me) || *devices(k, from) || awaited(from))) {
 				listed(k, from, c, 0);
-				if (*store_text(about("pair", from)))
+				if (*store_text(about("pair", from)) || keyless(from))
 					kick(from);
 			}
 		return;
@@ -4227,8 +4369,7 @@ omemo_handle(struct node *n)
 			    takeclassic(k, enc, from, to, stamp);
 			return;
 		}
-	if (node_get(m, "jabber:client body"))
-		ui_note(from, "sent something without encryption, not shown");
+	overt(from, to, m, stamp);
 	mark(OLD, from, node_attr(node_get(m, RECEIPTS " received"), "id"), DELIVERED);
 	mark(OLD, from, node_attr(node_get(m, MARKERS " displayed"), "id"), SEEN);
 }
@@ -4551,4 +4692,29 @@ omemo_pair(const char *who, const char *keys)
 		ui_known(jid);
 	omemo_release(jid);
 	strcpy(wanted, route(jid) == WAIT ? jid : "");
+}
+
+int
+omemo_clear(const char *who)
+{
+	return !room(who) && *store_text(about("clear", who));
+}
+
+void
+omemo_plain(const char *who, int on)
+{
+	char jid[JID + 1];
+
+	if (!bare(jid, who) || !strchr(jid, '@') || !strcmp(jid, me) || omemo_room(jid))
+		return;
+	if (on && !keyless(jid)) {
+		ui_note(jid, "their app can encrypt, so what you write stays encrypted");
+		return;
+	}
+	put(about("clear", jid), on ? "1" : "");
+	if (!save())
+		return;
+	ui_plain(jid, on ? 2 : 0);
+	ui_note(jid, on ? "not encrypted from here on, /plain off stops this" : "nothing goes out without encryption anymore");
+	omemo_release(jid);
 }

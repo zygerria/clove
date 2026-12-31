@@ -21,6 +21,7 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("/open", 0, "name@server: start or show a chat. the link of a friend works too"),
     ("/verify", 2, "see their devices, compare one and trust it"),
     ("/unverify", 2, "fingerprint: stop trusting a device"),
+    ("/plain", 2, "write without encryption to somebody whose app can't do it, or off. it says first who can read that"),
     ("/keys", 1, "see their devices, or your own"),
     ("/name", 0, "what to call this person, only you see it"),
     ("/address", 0, "copy your own address, with or without your keys"),
@@ -110,6 +111,7 @@ const WORDS: &[(&str, &str)] = &[
     ("/msg", "/open"),
     ("/devices", "/verify"),
     ("/trust", "/verify"),
+    ("/unencrypted", "/plain"),
     ("/file", "/send"),
     ("/exit", "/quit"),
     ("/logout", "/account"),
@@ -168,6 +170,7 @@ pub struct Entry {
     pub note: bool,
     pub day: String,
     pub fresh: bool,
+    stale: bool,
     pub id: String,
     pub edited: bool,
     pub kind: String,
@@ -375,6 +378,7 @@ pub struct App<W: Write = UnixStream> {
     pub blocked: HashSet<String>,
     next: (String, String, String, u64),
     pub timers: HashMap<String, String>,
+    pub bare: HashMap<String, bool>,
     set: HashMap<String, String>,
     called: HashMap<String, String>,
     met: HashMap<String, String>,
@@ -515,6 +519,7 @@ impl<W: Write> App<W> {
             blocked: HashSet::new(),
             next: Default::default(),
             timers: HashMap::new(),
+            bare: HashMap::new(),
             set: HashMap::new(),
             called: HashMap::new(),
             met: HashMap::new(),
@@ -1054,6 +1059,12 @@ impl<W: Write> App<W> {
                 let who = if who.is_empty() { chat } else { who };
                 self.prune(|c, l| c == chat && l.id == id && l.who == who && l.mine == (mine == "1"));
             }
+            ["%", who, state] => {
+                match state {
+                    "0" => self.bare.remove(who),
+                    _ => self.bare.insert(who.into(), state == "2"),
+                };
+            }
             ["j", chat, time] => {
                 self.timers.insert(chat.into(), time.into());
             }
@@ -1088,6 +1099,7 @@ impl<W: Write> App<W> {
                     who: if who.is_empty() { chat } else { who }.into(),
                     text,
                     warn: match flags & 6 {
+                        _ if flags & 32 > 0 && !self.chats.iter().any(|c| c.public && c.name == chat) => "not encrypted",
                         6 => "unverified, not post-quantum",
                         4 => "not post-quantum",
                         2 => "unverified",
@@ -1168,12 +1180,26 @@ impl<W: Write> App<W> {
                     self.status = long.clone();
                 }
                 let text = if far { long } else { text.into() };
-                self.add(at.unwrap_or(0), Entry { time: time.into(), text, note: true, ..Default::default() }, false);
+                let line = Entry { time: time.into(), text, note: true, ..Default::default() };
+                self.forget(at.unwrap_or(0), &line);
+                self.add(at.unwrap_or(0), line, false);
             }
             _ => {
                 self.status = s.replace('\t', " ");
                 self.add(0, Entry { text: self.status.clone(), note: true, ..Default::default() }, false);
             }
+        }
+    }
+
+    fn forget(&mut self, at: usize, new: &Entry) {
+        let c = &mut self.chats[at];
+        let last = c.lines.iter().rposition(|l| !l.note).map_or(0, |i| i + 1);
+        if new.news() {
+            return;
+        }
+        if let Some(i) = c.lines[last..].iter().rposition(|l| l.text == new.text) {
+            c.lines[last + i].stale = true;
+            self.prune(|_, l| l.stale);
         }
     }
 
@@ -1448,6 +1474,17 @@ impl<W: Write> App<W> {
                 self.closed.push(c);
             }
             "/close" => self.say("open a chat with one person first, a group has /leave"),
+            "/plain" if rest.is_empty() => match self.at > 0 && !self.chats[self.at].group {
+                true if self.bare.get(&self.chats[self.at].name) == Some(&true) => self.say("this chat is not encrypted already, /plain off stops that"),
+                true => {
+                    let name = self.chats[self.at].name.clone();
+                    let ask = format!("write to {} without encryption?", self.name(&name));
+                    let about = "your server, theirs and whoever runs them can read and keep\nwhat you both write. if their app can encrypt, clove still does".into();
+                    let list = vec![item("not now", "", "keep"), item("write anyway", "", format!("plain {name}"))];
+                    self.sheet = Some(Sheet { title: "no encryption".into(), ask, about, at: 0, list });
+                }
+                false => self.say("open a chat with one person first, then /plain"),
+            },
             "/address" if rest == "only" => self.tell(&format!("/copy {}", self.me)),
             "/address" if rest == "keys" => self.tell("/link"),
             "/address" => {
@@ -1617,7 +1654,7 @@ impl<W: Write> App<W> {
                 self.go(at);
                 if self.chats[at].lines.is_empty() && !self.known.contains(&self.chats[at].name) {
                     self.say(match self.option("people") {
-                        "write right away" => "write right away if you like. it is encrypted, but until you made sure it is really them, their server could be reading along: /verify shows their devices, compare one and trust it",
+                        "write right away" => "write right away if you like. /verify makes sure that it is really them",
                         _ => "write already if you like, it goes out once you made sure it is really them: /verify shows their devices, compare one and trust it",
                     });
                 }
@@ -1830,6 +1867,8 @@ impl<W: Write> App<W> {
             _ => {
                 if let Some(s) = line.strip_prefix("pair ") {
                     self.tell(&format!("/pair {s}"));
+                } else if let Some(s) = line.strip_prefix("plain ") {
+                    self.tell(&format!("/plain {s}"));
                 } else if let Some(n) = line.strip_prefix("view ") {
                     self.tell(&format!("/view {n}"));
                 } else if let Some(n) = line.strip_prefix("save ") {

@@ -6,6 +6,8 @@ everything it does, and what you should know before you rely on it. how to insta
 
 **chat**
 - post-quantum encryption between clove users, the older omemo 2 and 0.3 for others
+- friends whose app has no encryption: what you write waits, clove says so once, and `/plain` sends it as normal text after you agreed. what they write shows as not encrypted. once their app can encrypt, clove does it by itself. `/plain off` takes it back
+- a warning comes once per chat, also after a restart. the same notice twice in a row shows only the last one
 - somebody new gets your messages right away, encrypted, also while they are offline. clove says that you didn't verify them yet. the moment you verify one of their devices, only verified ones get anything. `new people` in `/settings` makes everything wait until then
 - your own other devices, private groups and calls always need a verified device. verifying shows at once, without a restart
 - fingerprints show as words, like "castle river north", easier to read aloud. tab shows the letters, for friends with another app or an older clove. typing takes both
@@ -88,6 +90,8 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - some normal servers refuse messages from people you didn't accept yet. then your first message waits, clove says so, and it goes out again once they accept you.
 - a link with keys is only as safe as the way it came. whoever carries it could swap the keys, so give it in person or over another app you trust. gajim and dino open it, but don't read the keys, friends there compare them by hand.
 - a link from clove holds the post-quantum and the older key. if a friend has a post-quantum device and their link only the older key, nothing goes out until you verify the post-quantum one.
+- `/plain` only works for somebody clove never saw a key of. if it did, a server that hides the keys can't make clove write openly, the message waits. for somebody new nobody can tell the difference between an app without encryption and a server that hides their keys, so if you know that their app has it, don't use `/plain`, ask them.
+- without encryption both servers can read, keep and change what you both write, or write something in their name. files are never sent that way, and nothing can be edited, deleted or reacted to. in private groups nothing goes out or is shown without encryption.
 - people clove already knew before it could do that, and those you stopped trusting, still get nothing until you verify them.
 - edits, deleting, reactions and timers from somebody are ignored until you verified them. their side does the same with yours. a stranger learns nothing, not even that a message arrived, before you accept them.
 - a friend's app can announce two encryptions but only read one. clove uses the one their verified device last wrote with, so if they can't read your first message, let them write once.

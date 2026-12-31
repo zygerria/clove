@@ -12,6 +12,7 @@ void ui_message(const char *chat, const char *who, unsigned long number,
     int flags, const char *text);
 void ui_waiting(const char *chat, unsigned long box, const char *text);
 void ui_known(const char *chat);
+void ui_plain(const char *chat, int state);
 void ui_held(const char *chat, unsigned long box);
 void ui_state(const char *chat, unsigned long number, const char *state);
 void ui_key(const char *chat, const char *state, int classic, const char *print);
@@ -51,6 +52,8 @@ void omemo_keys(const char *who);
 void omemo_verify(const char *who, const char *print, int trust);
 char *omemo_link(void);
 void omemo_pair(const char *who, const char *keys);
+int omemo_clear(const char *who);
+void omemo_plain(const char *who, int on);
 void omemo_release(const char *who);
 void omemo_forget(const char *print);
 void omemo_seen(const char *who);

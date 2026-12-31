@@ -20,6 +20,7 @@ everything it does, and what you should know before you rely on it. how to insta
 - delete a message for both sides: right click it, or `/unsend` for the last one
 - messages can disappear after a time you choose, `timer for new chats` in `/settings` does it by itself for everybody you verify from then on. saving them is off until you turn it on
 - blocking, muting, your own names for people, profile names and pictures
+- a profile picture is looked up when you open the chat, for everybody you wrote to or accepted, verified or not. it is kept in the encrypted account file, so nobody is asked when clove starts
 - full name, website and email in `/settings`, all empty until you fill them in. `/profile` shows what somebody made public. what you saved with another app stays, clove only changes the field you changed
 - `/status away back at six`, or online, or busy. only people you let see it with `/share` do, `/share off` stops that
 - files, up to what the server allows. in post-quantum chats the server only sees a rounded up size. titles for links, off until you turn them on
@@ -50,7 +51,7 @@ everything it does, and what you should know before you rely on it. how to insta
 **the screen**
 - menus on `ctrl+o` and on a right click, most things can be clicked
 - pictures are sharp in kitty, ghostty, foot, wezterm, konsole, mlterm and contour, and on x11 with ueberzugpp. coloured blocks everywhere else, and always inside tmux
-- everybody has a coloured box with their first letter, or only their name if letter boxes are off. a profile picture takes its place at the top of a chat and when they call
+- everybody has a coloured box with their first letter, or only their name if letter boxes are off. a profile picture takes its place at the top of a chat and when they call, and, where pictures are sharp, in the list of chats and next to messages too. `show pictures` in `/settings` turns them off
 - your own look in `/settings`: main colour, letter boxes, frames, spacing, width of messages, where the chat list is and how wide, and the keys at the bottom
 - a mistyped command says which one you probably meant
 - buttons light up under the mouse. alt+1 to alt+9 are the chats, alt+0 is clove
@@ -83,6 +84,7 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - groups across two i2p servers
 - calls between two different normal servers, only on the same one
 - reactions and file names with another app
+- a picture somebody else set in converse or another app, outside of the tests
 - copying on wayland
 - sharp pictures in a real kitty, ghostty, foot, wezterm, konsole or contour, only decoded with another program
 - deleting a message in monocles from here, or the other way round

@@ -37,10 +37,10 @@
 #define WHEN(op, value, yes, no) BPF_JUMP(BPF_JMP | op | BPF_K, value, yes, no)
 #define END(what) BPF_STMT(BPF_RET | BPF_K, what)
 
-enum { SIDE = 960, BOX = 42 };
+enum { SIDE = 960, BOX = 42, FACE = 96, SLOTS = 48 };
 
 int screen_on, screen_locked, screen_form;
-static int pixels = -1, image = -1, brush = -1, turn;
+static int pixels = -1, image = -1, brush = -1, turn, faces[SLOTS + 1];
 static pid_t painter;
 static struct winsize drawn;
 static int tty = -1, wire = -1, field[2], left, foot;
@@ -160,13 +160,16 @@ static void
 paint(void)
 {
 	struct winsize now;
-	int p[2], fd;
+	int p[2], fd, i;
 
 	if (image < 0 || !getenv("DISPLAY") || ioctl(tty, TIOCGWINSZ, &now) ||
 	    (painter > 0 && !memcmp(&now, &drawn, sizeof now)))
 		return;
 	clear();
 	drawn = now;
+	for (i = 0; i <= SLOTS; i++)
+		if (!faces[i])
+			faces[i] = memfd_create("face", MFD_CLOEXEC);
 	if (pipe2(p, O_CLOEXEC))
 		return;
 	if (!(painter = fork())) {
@@ -174,11 +177,13 @@ paint(void)
 		fd = open("/dev/null", O_RDWR);
 		dup2(fd, 1);
 		dup2(fd, 2);
-		if (image == 3)
-			fcntl(3, F_SETFD, 0);
-		else
-			dup2(image, 3);
-		for (fd = 4; fd < 1024; fd++)
+		fd = fcntl(image, F_DUPFD, 5 + SLOTS);
+		for (i = 0; i <= SLOTS; i++)
+			faces[i] = fcntl(faces[i], F_DUPFD, 5 + SLOTS);
+		dup2(fd, 3);
+		for (i = 0; i <= SLOTS; i++)
+			dup2(faces[i], 4 + i);
+		for (fd = 5 + SLOTS; fd < 1024; fd++)
 			close(fd);
 		setenv("UEBERZUGPP_TMPDIR", "/dev/shm", 1);
 		execlp("ueberzugpp", "ueberzugpp", "layer", "--silent", "--no-cache",
@@ -220,7 +225,7 @@ screen_start(void)
 	pixels = memfd_create("pixels", MFD_CLOEXEC);
 	image = memfd_create("image", MFD_CLOEXEC);
 	if (!screen_self(path, sizeof path - 7) || access(strcat(path, "-screen"), X_OK) ||
-	    pixels < 0 || ftruncate(pixels, SIDE * SIDE * 3) ||
+	    pixels < 0 || ftruncate(pixels, (SIDE * SIDE + SLOTS * FACE * FACE) * 3) ||
 	    socketpair(AF_UNIX, SOCK_STREAM, 0, p)) {
 		puts("clove-screen can't start, is it next to clove? this is the plain version");
 		return;
@@ -412,17 +417,17 @@ pixelate(const void *raw, size_t len, unsigned wide, unsigned high, unsigned cha
 }
 
 static void
-stroke(unsigned x, unsigned y, unsigned w, unsigned h, const unsigned char *raw,
+stroke(int file, const char *name, const unsigned *at, const unsigned char *raw,
     unsigned wide, unsigned high)
 {
 	char head[32];
 	size_t len = wide * high * 3, n = sprintf(head, "P6\n%u %u\n255\n", wide, high);
 
-	if (pwrite(image, head, n, 0) == (ssize_t)n &&
-	    pwrite(image, raw, len, n) == (ssize_t)len)
-		dprintf(brush, "{\"action\":\"add\",\"identifier\":\"%d\",\"x\":%u,"
+	if (pwrite(file < 0 ? image : faces[file], head, n, 0) == (ssize_t)n &&
+	    pwrite(file < 0 ? image : faces[file], raw, len, n) == (ssize_t)len)
+		dprintf(brush, "{\"action\":\"add\",\"identifier\":\"%s\",\"x\":%u,"
 		    "\"y\":%u,\"max_width\":%u,\"max_height\":%u,"
-		    "\"path\":\"/proc/self/fd/3\"}\n", !turn, x, y, w, h);
+		    "\"path\":\"/proc/self/fd/%d\"}\n", name, at[0], at[1], at[2], at[3], 4 + file);
 }
 
 static void
@@ -483,7 +488,7 @@ screen_puzzle(const void *raw, size_t len, const char *url)
 	y = high * (s.ws_ypixel ? s.ws_ypixel / s.ws_row : 16);
 	if (ok && brush >= 0 && pixelate(raw, len, x < SIDE ? x : SIDE, y < SIDE ? y : SIDE,
 	    dots, &w, &h))
-		stroke(at, 2, wide, high, dots, w, h);
+		stroke(-1, turn ? "0" : "1", (unsigned[]){ at, 2, wide, high }, dots, w, h);
 	return ok;
 }
 
@@ -691,17 +696,53 @@ void
 screen_show(const char *where)
 {
 	static unsigned char raw[SIDE * SIDE * 3];
-	unsigned x, y, w, h, wide, high;
+	unsigned at[4], wide, high;
 	size_t len;
 
 	if (*where)
 		paint();
 	if (brush < 0)
 		return;
-	if (sscanf(where, "%u %u %u %u %u %u", &x, &y, &w, &h, &wide, &high) == 6 &&
+	if (sscanf(where, "%u %u %u %u %u %u", at, at + 1, at + 2, at + 3, &wide, &high) == 6 &&
 	    wide && high && wide <= SIDE && high <= SIDE && (len = wide * high * 3) &&
 	    pread(pixels, raw, len, 0) == (ssize_t)len)
-		stroke(x, y, w, h, raw, wide, high);
+		stroke(-1, turn ? "0" : "1", at, raw, wide, high);
 	dprintf(brush, "{\"action\":\"remove\",\"identifier\":\"%d\"}\n", turn);
 	turn = !turn;
+}
+
+static void
+push(void)
+{
+	static const unsigned char raw[FACE * FACE * 3];
+	unsigned at[4] = { drawn.ws_col + 2, 0, FACE, FACE };
+
+	if (brush >= 0)
+		stroke(SLOTS, "push", at, raw, FACE, FACE);
+}
+
+void
+screen_face(const char *where)
+{
+	unsigned char raw[FACE * FACE * 3];
+	unsigned n, at[4];
+	char name[16];
+	int all = sscanf(where, "%u %u %u %u %u", &n, at, at + 1, at + 2, at + 3);
+
+	if (!*where) {
+		push();
+		return;
+	}
+	if (all < 1 || n >= SLOTS)
+		return;
+	if (all == 5)
+		paint();
+	if (brush < 0)
+		return;
+	snprintf(name, sizeof name, "face%u", n);
+	if (all < 5)
+		dprintf(brush, "{\"action\":\"remove\",\"identifier\":\"%s\"}\n", name);
+	else if (pread(pixels, raw, sizeof raw, (SIDE * SIDE + n * FACE * FACE) * 3) ==
+	    (ssize_t)sizeof raw)
+		stroke(n, name, at, raw, FACE, FACE);
 }

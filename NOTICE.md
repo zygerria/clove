@@ -86,6 +86,7 @@ if we ever ship these inside a download, their license texts have to go with it.
 | conversations, monal, gajim, dino and monocles chat, how they write and read links with fingerprints | see each project | the format of the link from `/address` and what `/open` takes |
 | converse.js 14.0.0, its omemo and vcard plugins, <https://conversejs.org> | mpl-2.0 | read to find why its messages were not shown. one message with a copy for each kind of omemo, and which fields a profile has |
 | picomemo example client, 2024 mierenhoop | isc | read for comparison |
+| ueberzugpp 2.9.11, `x11.cpp` | gpl-3.0-or-later | read to find why small pictures stayed black |
 
 ## specs we follow
 

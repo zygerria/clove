@@ -8,6 +8,7 @@ use std::io::Cursor;
 pub const SHOWN: u32 = 240;
 pub const SENT: u32 = 192;
 pub const BIG: u32 = 960;
+pub const FACE: u32 = 96;
 
 fn decode(raw: &[u8], most: u32) -> Option<DynamicImage> {
     let mut from = ImageReader::new(Cursor::new(raw)).with_guessed_format().ok()?;

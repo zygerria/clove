@@ -278,6 +278,18 @@ fn blocks(image: &RgbImage, pad: usize) -> Vec<Line<'static>> {
     (0..image.height()).step_by(2).map(row).collect()
 }
 
+fn small<'a, W: Write>(app: &'a App<W>, who: &str) -> Option<&'a RgbImage> {
+    app.tiny.get(who).filter(|_| sharp(app, who))
+}
+
+fn half(image: &RgbImage, n: usize) -> Vec<Span<'static>> {
+    blocks(image, 0).into_iter().nth(n).map_or(Vec::new(), |l| l.spans)
+}
+
+fn sender<'a, W: Write>(app: &'a App<W>, l: &'a Entry) -> &'a str {
+    if l.mine { &app.me } else { &l.who }
+}
+
 fn art(l: &Entry, width: usize) -> usize {
     l.art.as_ref().filter(|a| a.width() as usize + side(width) <= width).map_or(0, |a| a.height().div_ceil(2) as usize)
 }
@@ -381,9 +393,11 @@ fn paint<W: Write>(app: &App<W>, i: usize, fit: Fit) -> Vec<Row> {
     if pad > 0 && i > 0 && !same && !fit.tight {
         rows.insert(0, (Line::default(), Vec::new(), 0..0));
     }
+    let face = small(app, sender(app, l)).filter(|_| pad > 0 && !l.note && !same);
     if !l.note && (pad == 0 || !same) {
         let mut head = match pad {
             0 => Vec::new(),
+            _ if let Some(p) = face => [half(p, 0), vec![" ".into()]].concat(),
             _ if app.option("letters") == "on" => vec![" ".into(), chip(&letter(name), shade), " ".into()],
             _ => vec!["  │  ".fg(shade)],
         };
@@ -394,6 +408,9 @@ fn paint<W: Write>(app: &App<W>, i: usize, fit: Fit) -> Vec<Row> {
         let mut spans = Vec::new();
         if pad > 0 && l.note {
             spans.push(Span::from(if n == 0 { "   · " } else { "     " }).fg(t.dim));
+        } else if let Some(p) = face.filter(|_| n == 0) {
+            spans.extend(half(p, 1));
+            spans.push(" ".into());
         } else if pad > 0 {
             spans.push(Span::from("  │  ").fg(shade));
         }
@@ -567,7 +584,6 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
     let mut inside = Block::bordered().inner(area);
     let width = inside.width as usize;
     let letters = app.option("letters") == "on";
-    let pad = if letters { 6 } else { 2 };
     let most = if app.option("spacing") == "compact" { 2 } else { 3 };
     if !app.asking.is_empty() {
         let n = app.asking.len();
@@ -580,8 +596,14 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
         inside.height -= used;
     }
     let high = (1..=most).rev().find(|n| (inside.height / n) as usize >= app.chats.len()).unwrap_or(1);
+    let faces = high > 1 && app.chats.iter().any(|c| small(app, &c.name).is_some());
+    let pad = match () {
+        _ if faces => 7,
+        _ if letters => 6,
+        _ => 2,
+    };
     let newest = app.chats.iter().filter_map(|c| c.lines.last()).map(|l| date(&l.day)).max().unwrap_or_default();
-    let mut lines = Vec::new();
+    let (mut lines, mut found) = (Vec::new(), Vec::new());
     let skip = (app.at + 1).saturating_sub((inside.height / high) as usize);
     for (i, c) in app.chats.iter().enumerate().skip(skip) {
         let on = i == app.at;
@@ -606,15 +628,20 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
             _ => name,
         };
         let back = |line| if on { chosen(t, line) } else { line };
-        let mark = |half: usize| match () {
-            _ if !letters => vec![Span::from(if half == 0 { format!("{number} ") } else { "  ".into() }).fg(t.dim)],
-            _ if i == 0 => [vec![Span::from(" ")], bud(t, half), vec![Span::from(" ")]].concat(),
-            _ if half > 0 => vec![" ".repeat(pad).into()],
+        let face = small(app, &c.name).filter(|_| faces);
+        let mark = |row: usize| match () {
+            _ if let Some(p) = face => [vec![Span::from(if row == 0 { format!("{number} ") } else { "  ".into() }).fg(t.dim)], half(p, row), vec![" ".into()]].concat(),
+            _ if !letters => vec![Span::from(format!("{:pad$}", if row == 0 { &number } else { "" })).fg(t.dim)],
+            _ if i == 0 => [vec![Span::from(" ".repeat(pad - 5))], bud(t, row), vec![Span::from(" ")]].concat(),
+            _ if row > 0 => vec![" ".repeat(pad).into()],
             _ => {
                 let first = if c.group { "#".into() } else { letter(app.name(&c.name)) };
-                vec![format!("{number} ").fg(t.dim), chip(&first, color(t, &c.name)), " ".into()]
+                vec![format!("{number} ").fg(t.dim), chip(&first, color(t, &c.name)), " ".repeat(pad - 5).into()]
             }
         };
+        if face.is_some() {
+            found.push((Rect { x: inside.x + 2, y: inside.y + lines.len() as u16, width: SMALL.0, height: SMALL.1 }, c.name.clone()));
+        }
         let mut row = mark(0);
         row.push(name);
         if high == 1 {
@@ -634,6 +661,8 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
     }
     let used = Rect { height: inside.height.min(lines.len() as u16), ..inside };
     f.render_widget(Paragraph::new(lines), inside);
+    found.retain(|a| a.0.intersection(inside) == a.0);
+    app.faces.extend(found);
     app.rows = (used, skip, high);
 }
 
@@ -754,6 +783,7 @@ fn cover<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
     wipe(f, &look(app), area);
     app.spot = app.spot.filter(|s| !s.intersects(area));
     app.arts.retain(|a| !a.0.intersects(area));
+    app.faces.retain(|a| !a.0.intersects(area));
     app.links.retain(|l| !l.0.intersects(area));
     app.buttons.retain(|b| !b.0.intersects(area));
 }
@@ -949,7 +979,7 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
         let shade = if open { t.warn } else if lit { t.accent } else { t.dim };
         block = block.title(Line::from(format!(" {} ", cut(&title, area.width.saturating_sub(4) as usize))).fg(shade).bold());
     }
-    let (mut rows, mut seen, mut arts) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut rows, mut seen, mut arts, mut faces) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let need = c.scroll + high;
     for i in (0..c.lines.len()).rev() {
         let (l, deep) = (&c.lines[i], art(&c.lines[i], width));
@@ -958,7 +988,16 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
             let wide = l.art.as_ref().map_or(0, |a| a.width() as u16);
             arts.push((Rect { x: inside.x + side(width) as u16, y: inside.bottom() - up, width: wide, height: deep as u16 }, l.link));
         }
+        let before = rows.len();
         rows.extend(paint(app, i, fit).into_iter().rev());
+        let who = sender(app, l);
+        if side(width) > 0 && !l.note && !same(c, i) && small(app, who).is_some() {
+            let up = rows.len() - l.fresh as usize - (i > 0 && !fit.tight) as usize;
+            if up <= need && up >= c.scroll + SMALL.1 as usize && up >= before + SMALL.1 as usize {
+                let y = inside.bottom() - (up - c.scroll) as u16;
+                faces.push((Rect { x: inside.x, y, width: SMALL.0, height: SMALL.1 }, who.to_string()));
+            }
+        }
         seen.extend(rows[seen.len()..].iter().map(|r| (i, r.2.clone())));
         if c.mark == Some(i) {
             rows.push(rule("new", fit, t.accent));
@@ -1019,6 +1058,7 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
     }
     app.links = links;
     app.arts.extend(arts);
+    app.faces.extend(faces);
     app.seen = (inside, seen.into_iter().skip(from).collect());
 }
 
@@ -1295,6 +1335,7 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
         app.buttons.clear();
         app.links.clear();
         app.arts.clear();
+        app.faces.clear();
         return f.render_widget(Paragraph::new(logo(t)), middle(area, area.width, LOGO.len() as u16 / 2));
     }
     let wide = size(app.option("width"), LIST);
@@ -1319,6 +1360,7 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
     let [calls, talks, input] = Layout::vertical([Constraint::Length(bar), Constraint::Min(0), Constraint::Length(high)]).areas(right);
     app.rows = (Rect::ZERO, 0, 1);
     app.buttons.clear();
+    app.faces.clear();
     if wide > 0 {
         list(f, app, left);
     }
@@ -1343,6 +1385,9 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
     }
     calling(f, app, calls);
     menu(f, app, talks);
+    if app.page.is_some() || app.keys.is_some() || app.view.is_some() {
+        app.faces.retain(|a| !a.0.intersects(talks));
+    }
     if app.keys.is_some() {
         app.spot = None;
         app.arts.clear();

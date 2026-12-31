@@ -41,6 +41,7 @@ void omemo_handle(struct node *n);
 int omemo_signal(const char *to, const char *extra);
 unsigned long omemo_device(void);
 int omemo_known(const char *who);
+int omemo_friend(const char *who);
 int omemo_quantum(const char *to);
 int omemo_mine(const char *who);
 int omemo_room(const char *who);

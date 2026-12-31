@@ -128,6 +128,10 @@ fn main() {
         if app.way.is_some() {
             app.cell = cell().unwrap_or(app.cell);
         }
+        let steady = stale && app.way.is_some();
+        if steady {
+            let _ = execute!(stdout(), terminal::BeginSynchronizedUpdate);
+        }
         if std::mem::take(&mut stale) && term.draw(|f| draw::draw(f, &mut app)).is_err() {
             break;
         }
@@ -137,6 +141,9 @@ fn main() {
         }
         if !app.ink.is_empty() {
             let _ = execute!(stdout(), Print(std::mem::take(&mut app.ink)));
+        }
+        if steady {
+            let _ = execute!(stdout(), terminal::EndSynchronizedUpdate);
         }
         if app.title() != title {
             title = app.title();

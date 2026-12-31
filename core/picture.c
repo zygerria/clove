@@ -5,6 +5,7 @@
 
 #include "omemo.h"
 #include "picture.h"
+#include "store.h"
 
 #define PUBSUB "http://jabber.org/protocol/pubsub"
 #define DATA "urn:xmpp:avatar:data"
@@ -16,7 +17,7 @@
 	"<field var='pubsub#access_model'><value>open</value></field></x>"
 #define OPEN "<publish-options>" SEEN("#publish-options") "</publish-options>"
 
-enum { ASKS = 16, HASH = 41, FIELDS = 4, LINE = 300 };
+enum { ASKS = 64, HASH = 41, FIELDS = 4, LINE = 300 };
 
 static const struct {
 	const char *key, *tag, *name;
@@ -57,7 +58,7 @@ request(const char *who, const char *hash)
 	strcpy(asks[i].who, who);
 	strcpy(asks[i].hash, hash);
 	to = xmpp_escape(who);
-	if (!strcmp(hash, "card"))
+	if (!strcmp(hash, "card") || !strcmp(hash, "photo"))
 		xmpp_stanza("<iq type='get' id='pic%lu' to='%s'><vCard xmlns='" CARD "'/></iq>",
 		    count, to);
 	else if (!strcmp(hash, "nick"))
@@ -73,17 +74,34 @@ request(const char *who, const char *hash)
 void
 picture_ask(const char *who)
 {
-	if (!omemo_known(who))
+	if (!omemo_friend(who))
 		return;
-	request(who, "nick");
+	if (omemo_known(who))
+		request(who, "nick");
 	request(who, "");
+}
+
+static int
+saved(char *key, size_t size, const char *who)
+{
+	return snprintf(key, size, "face/%s", who) < (int)size;
+}
+
+static void
+keep(const char *who, const char *text)
+{
+	char key[256];
+
+	if (saved(key, sizeof key, who) && strcmp(store_text(key), text) &&
+	    (!store_put(key, text, strlen(text)) || !store_save()))
+		ui_note("", store_error);
 }
 
 static void
 accept_image(const char *who, const char *hash, const char *text)
 {
 	size_t len = strlen(text), n = 0;
-	char *s = malloc(len + 1), sum[HASH];
+	char *all = malloc(len + HASH + 1), *s = all ? all + HASH : NULL, sum[HASH];
 	unsigned char *raw = malloc(len + 1);
 	int got;
 
@@ -93,11 +111,22 @@ accept_image(const char *who, const char *hash, const char *text)
 	if (s && raw) {
 		s[n] = 0;
 		got = xmpp_unbase64(s, raw, PICTURE);
-		if (got > 0 && digest(sum, raw, got) && !strcmp(sum, hash))
+		if (got > 0 && digest(sum, raw, got) && (!*hash || !strcmp(sum, hash))) {
+			memcpy(all, sum, HASH - 1);
+			s[-1] = ' ';
+			keep(who, all);
 			ui_picture(who, s);
+		}
 	}
-	free(s);
+	free(all);
 	free(raw);
+}
+
+static void
+gone(const char *who)
+{
+	keep(who, "");
+	ui_picture(who, "");
 }
 
 static void
@@ -194,6 +223,7 @@ profile(const char *who, struct node *card)
 void
 picture_handle(struct node *n)
 {
+	char key[256];
 	const char *id = node_attr(n, "id"), *from = node_attr(n, "from"), *type, *hash;
 	int ok = !strcmp(node_attr(n, "type"), "result"), i;
 	struct node *e;
@@ -242,9 +272,21 @@ picture_handle(struct node *n)
 		profile(asks[i].who, node_get(n, CARD " vCard"));
 		return;
 	}
-	e = node_get(node_get(node_get(n, PUBSUB " pubsub"), PUBSUB " items"), PUBSUB " item");
-	if (!ok || !e)
+	if (!strcmp(asks[i].hash, "photo")) {
+		if (!ok || !(e = node_get(n, CARD " vCard")))
+			return;
+		if ((e = node_get(node_get(e, CARD " PHOTO"), CARD " BINVAL")))
+			accept_image(asks[i].who, "", e->text);
+		else
+			gone(asks[i].who);
 		return;
+	}
+	e = node_get(node_get(node_get(n, PUBSUB " pubsub"), PUBSUB " items"), PUBSUB " item");
+	if (!ok || !e) {
+		if (!*asks[i].hash)
+			request(asks[i].who, "photo");
+		return;
+	}
 	if (!strcmp(asks[i].hash, "nick")) {
 		if ((e = node_get(e, NICK " nick")))
 			ui_nick(asks[i].who, e->text);
@@ -256,6 +298,10 @@ picture_handle(struct node *n)
 		return;
 	}
 	e = node_get(e, META " metadata");
+	if (e && !e->child) {
+		gone(asks[i].who);
+		return;
+	}
 	for (e = e ? e->child : NULL; e; e = e->next) {
 		type = node_attr(e, "type");
 		hash = node_attr(e, "id");
@@ -264,7 +310,9 @@ picture_handle(struct node *n)
 		    strlen(hash) == HASH - 1 && strspn(hash, "0123456789abcdef") == HASH - 1 &&
 		    (!strcmp(type, "image/png") || !strcmp(type, "image/jpeg") ||
 		    !strcmp(type, "image/webp"))) {
-			request(asks[i].who, hash);
+			if (!saved(key, sizeof key, asks[i].who) ||
+			    strncmp(store_text(key), hash, HASH - 1))
+				request(asks[i].who, hash);
 			return;
 		}
 	}

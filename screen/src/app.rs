@@ -1,4 +1,4 @@
-use crate::config::{ACCENTS, ASKED, CALM, FOUND, HUGE, KEEP, LONG, THEMES, WAVE};
+use crate::config::{ACCENTS, ASKED, CALM, FOUND, HUGE, KEEP, LONG, SLOTS, SMALL, THEMES, WAVE};
 use crate::emoji::EMOJI;
 use crate::picture::Way;
 use crate::{draw, picture, words};
@@ -88,7 +88,7 @@ pub const SETTINGS: &[(&str, &str, &[&str], &str)] = &[
     ("theme", "theme", &[], "the colours, for you only"),
     ("accent", "main colour", &[], "of names, buttons and what is chosen, instead of the one of the theme"),
     ("letters", "letter boxes", &["on", "off"], "the first letter of everybody without a picture. off shows only names"),
-    ("pictures", "show pictures", &["on", "off"], "profile pictures at the top of a chat"),
+    ("pictures", "show pictures", &["on", "off"], "profile pictures in the list of chats, next to messages and at the top of a chat"),
     ("frames", "frames", &["off", "on"], "thin lines around everything, instead of darker areas"),
     ("spacing", "spacing", &["roomy", "compact"], "compact leaves no empty lines, so more fits"),
     ("text", "width of messages", &["normal", "narrow", "wide"], "wide uses all there is"),
@@ -349,6 +349,7 @@ pub struct App<W: Write = UnixStream> {
     pub theme: usize,
     pub names: HashMap<String, String>,
     pub pictures: HashMap<String, Vec<u8>>,
+    pub tiny: HashMap<String, RgbImage>,
     pub pixels: Option<File>,
     pub spot: Option<Rect>,
     pub ring: Option<Rect>,
@@ -371,6 +372,9 @@ pub struct App<W: Write = UnixStream> {
     pub way: Option<Way>,
     pub cell: (u16, u16),
     pub arts: Vec<(Rect, u64)>,
+    pub faces: Vec<(Rect, String)>,
+    placed: Vec<Option<(Rect, String)>>,
+    uncovered: bool,
     pub ink: String,
     pub dirty: bool,
     drawn: Drawn,
@@ -490,6 +494,7 @@ impl<W: Write> App<W> {
             theme: 0,
             names: HashMap::new(),
             pictures: HashMap::new(),
+            tiny: HashMap::new(),
             pixels: None,
             spot: None,
             ring: None,
@@ -512,6 +517,9 @@ impl<W: Write> App<W> {
             way: None,
             cell: (8, 16),
             arts: Vec::new(),
+            faces: Vec::new(),
+            placed: vec![None; SLOTS],
+            uncovered: false,
             ink: String::new(),
             dirty: false,
             drawn: Default::default(),
@@ -621,7 +629,24 @@ impl<W: Write> App<W> {
         self.way.is_some() || self.option("sharp") == "on"
     }
 
+    fn portray(&mut self, who: &str, image: Option<RgbImage>) {
+        self.tiny.remove(who);
+        self.pictures.remove(who);
+        if let Some(p) = image {
+            self.tiny.insert(who.into(), picture::fit(&p, SMALL.0 as u32, SMALL.1 as u32 * 2));
+            self.pictures.insert(who.into(), p.into_raw());
+        }
+        self.placed.iter_mut().flatten().filter(|f| f.1 == who).for_each(|f| f.1.clear());
+        self.shown = None;
+        self.drawn.0 = (0, 0);
+    }
+
+    fn portrait(&self, who: &str) -> Option<RgbImage> {
+        RgbImage::from_raw(picture::SHOWN, picture::SHOWN, self.pictures.get(who)?.clone())
+    }
+
     fn again(&mut self) {
+        self.placed.iter_mut().flatten().for_each(|f| f.1.clear());
         self.shown = None;
         self.drawn.0 = (0, 0);
     }
@@ -636,6 +661,7 @@ impl<W: Write> App<W> {
         let who = big.as_ref().map_or(who, |b| &b.0).clone();
         let mut all: Vec<(String, Rect)> = self.spot.map(|r| (who.clone(), r)).into_iter().collect();
         all.extend(self.arts.iter().map(|a| (format!("\x01{}", a.1), a.0)));
+        all.extend(self.faces.iter().map(|f| (format!("\x03{}", f.1), f.0)));
         all.extend(self.caller().map(|(who, r)| (format!("\x02{who}"), r)));
         let want = (self.cell, self.theme, all);
         if want == self.drawn || (want.2.is_empty() && self.drawn.2.is_empty()) {
@@ -647,15 +673,16 @@ impl<W: Write> App<W> {
                 Way::Sixel => self.dirty = true,
             }
         }
-        let face = |who: &str| RgbImage::from_raw(picture::SHOWN, picture::SHOWN, self.pictures.get(who)?.clone());
         for (key, r) in &want.2 {
             let link = key.strip_prefix('\x01').and_then(|n| n.parse::<u64>().ok());
             let caller = key.strip_prefix('\x02');
+            let small = key.strip_prefix('\x03').and_then(|who| self.portrait(who));
             let image = match (link, &big) {
-                _ if caller.is_some() => caller.and_then(face),
+                _ if small.is_some() => small.map(|p| picture::fit(&p, r.width as u32 * self.cell.0 as u32, r.height as u32 * self.cell.1 as u32)),
+                _ if caller.is_some() => caller.and_then(|who| self.portrait(who)),
                 (Some(n), _) => self.chats.iter().flat_map(|c| &c.lines).find(|l| l.link == n).and_then(|l| l.fine.clone()),
                 (_, Some(b)) => Some(b.1.clone()),
-                _ => face(key),
+                _ => self.portrait(key),
             };
             if let Some(image) = image {
                 self.ink += &picture::paint(way, &image, *r, self.cell);
@@ -664,17 +691,65 @@ impl<W: Write> App<W> {
         self.drawn = want;
     }
 
+    fn pin(&mut self) -> bool {
+        let mut drew = false;
+        let want = if self.option("sharp") == "on" { self.faces.clone() } else { Vec::new() };
+        let gone = |f: &Option<(Rect, String)>| f.as_ref().is_some_and(|f| !want.contains(f));
+        let mut stale: Vec<usize> = (0..SLOTS).filter(|&n| gone(&self.placed[n])).collect();
+        for one in want {
+            let (r, who) = &one;
+            if self.placed.iter().flatten().any(|f| *f == one) {
+                continue;
+            }
+            let Some(n) = self.placed.iter().position(Option::is_none).or_else(|| stale.pop()) else { break };
+            let small = self.portrait(who).map(|p| picture::fit(&p, picture::FACE, picture::FACE));
+            let at = (picture::BIG * picture::BIG + n as u32 * picture::FACE * picture::FACE) as u64 * 3;
+            if small.zip(self.pixels.as_ref()).is_some_and(|(p, out)| out.write_all_at(p.as_raw(), at).is_ok()) {
+                self.tell(&format!("/face {n} {} {} {} {}", r.x, r.y, r.width, r.height));
+                self.placed[n] = Some(one);
+                drew = true;
+            }
+        }
+        for n in stale {
+            self.tell(&format!("/face {n}"));
+            self.placed[n] = None;
+        }
+        drew
+    }
+
+    fn glimpse(&mut self) {
+        let c = &self.chats[self.at];
+        if c.public || self.option("pictures") != "on" {
+            return;
+        }
+        let lines = self.seen.1.iter().filter_map(|s| c.lines.get(s.0)).filter(|l| !l.note);
+        let all: Vec<String> = lines.map(|l| if l.mine { &self.me } else { &l.who }).filter(|w| !self.blocked.contains(*w)).cloned().collect();
+        for who in all {
+            if !self.looked.contains(&who) {
+                self.look(&who);
+            }
+        }
+    }
+
     pub fn place(&mut self) {
+        self.glimpse();
         if let Some(way) = self.way {
             return self.sketch(way);
         }
+        let back = std::mem::take(&mut self.uncovered) && (self.shown.is_some() || self.placed.iter().any(Option::is_some));
+        if self.pin() | self.post() | back {
+            self.tell("/face");
+        }
+    }
+
+    fn post(&mut self) -> bool {
         let caller = self.caller();
         let big = self.view.as_ref().filter(|_| caller.is_none()).and_then(|v| Some((&v.name, v.image.as_ref()?)));
         let who = if self.page.is_some() { &self.me } else { &self.chats[self.at].name };
         let who = caller.map_or(big.map_or(who, |b| b.0), |c| c.0);
         let want = self.ring.or(self.spot).map(|r| (who.clone(), r));
         if want == self.shown {
-            return;
+            return false;
         }
         let side = (picture::SHOWN, picture::SHOWN);
         let raw = big.map_or(self.pictures.get(who).map(|p| (p, side)), |b| Some((b.1.as_raw(), b.1.dimensions())));
@@ -686,6 +761,13 @@ impl<W: Write> App<W> {
             _ => self.tell("/show"),
         }
         self.shown = want;
+        self.shown.is_some()
+    }
+
+    fn miss(&mut self, who: &str) {
+        if self.looked.contains(who) && !self.pictures.contains_key(who) {
+            self.look(who);
+        }
     }
 
     fn look(&mut self, who: &str) {
@@ -960,10 +1042,7 @@ impl<W: Write> App<W> {
                 self.theme = self.saved();
             }
             ["p", who, image] => {
-                if let Some(p) = picture::load(&picture::unbase64(image), 2048, picture::SHOWN) {
-                    self.pictures.insert(who.into(), p.into_raw());
-                    self.again();
-                }
+                self.portray(who, picture::load(&picture::unbase64(image), 2048, picture::SHOWN));
             }
             ["k", who, state, old, print] => {
                 let Some(keys) = &mut self.keys else { return };
@@ -984,6 +1063,9 @@ impl<W: Write> App<W> {
                     true => self.known.insert(who.into()),
                     false => self.known.remove(who),
                 };
+                if on == "1" {
+                    self.miss(who);
+                }
                 self.waits(who);
             }
             ["v", who, what, direct, seconds, mic, you, them, lost] => {
@@ -1033,6 +1115,7 @@ impl<W: Write> App<W> {
                 let old = self.chats.iter().any(|c| c.name == who);
                 if on != "1" {
                     self.admit(who);
+                    self.miss(who);
                 } else if old {
                     self.tell(&format!("/accept {who}"));
                 } else if !self.asking.iter().any(|c| c.name == who) {
@@ -1637,8 +1720,8 @@ impl<W: Write> App<W> {
             }
             "/seen" => self.say("use: /seen on, or /seen off"),
             "/picture" if rest == "off" => {
-                self.pictures.remove(&self.me);
-                self.again();
+                self.portray(&self.me.clone(), None);
+                self.looked.remove(&self.me);
                 self.tell("/picture off");
             }
             "/picture" => {
@@ -1648,10 +1731,8 @@ impl<W: Write> App<W> {
                 match (png, &self.pixels) {
                     (Some(png), Some(out)) if out.write_all_at(&png, 0).is_ok() => {
                         self.tell(&format!("/picture {}", png.len()));
-                        if let Some(p) = picture::load(&png, 2048, picture::SHOWN) {
-                            self.pictures.insert(self.me.clone(), p.into_raw());
-                            self.again();
-                        }
+                        self.portray(&self.me.clone(), picture::load(&png, 2048, picture::SHOWN));
+                        self.looked.remove(&self.me);
                         self.say("sending your picture. it is not encrypted: your server and anyone who knows your address can see it");
                     }
                     _ => self.say("use: /picture file, with a png, jpeg or webp picture"),
@@ -2175,6 +2256,7 @@ impl<W: Write> App<W> {
     pub fn term(&mut self, e: Event) {
         match e {
             Event::FocusGained => {
+                self.uncovered = true;
                 self.focus = true;
                 self.read();
             }

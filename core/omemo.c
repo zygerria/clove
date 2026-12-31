@@ -2351,6 +2351,12 @@ omemo_known(const char *who)
 	return k < KINDS || !strcmp(who, me);
 }
 
+int
+omemo_friend(const char *who)
+{
+	return omemo_known(who) || *store_text(about("ok", who));
+}
+
 static int
 route(const char *jid)
 {
@@ -4549,7 +4555,7 @@ overt(const char *from, const char *to, struct node *m, time_t stamp)
 	    *was = node_attr(gone ? gone : felt ? felt : node_get(m, CORRECT " replace"), "id");
 	char mid[40], line[NAME], shown[NAME + 8], old[NAME + 8] = "", *safe;
 	int mine = !strcmp(from, me), agreed = *store_text(about("clear", from)) != 0,
-	    near = mine || omemo_known(from) || *store_text(about("ok", from)),
+	    near = mine || omemo_friend(from),
 	    open = near && (keyless(place) || *store_text(about("clear", place)));
 
 	if (near && *was && strlen(was) < NAME - 5 && !strpbrk(was, "\t\n\v"))

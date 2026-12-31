@@ -1750,6 +1750,8 @@ contacts(const char *addr)
 		clean(store_text(k));
 		putchar('\n');
 	}
+	while ((k = store_next("face/", k)))
+		ui_picture(k + 5, strchr(store_text(k), ' ') + 1);
 	while ((k = store_next("block/", k)))
 		printf("l\t%s\t1\n", k + 6);
 	while ((k = store_next("timer/", k)))
@@ -1990,6 +1992,8 @@ arrange(char *line)
 		picture_ask(who);
 	} else if (!strcmp(line, "/show") || !strncmp(line, "/show ", 6)) {
 		screen_show(who);
+	} else if (!strcmp(line, "/face") || !strncmp(line, "/face ", 6)) {
+		screen_face(who);
 	} else if (!strncmp(line, "/picture ", 9)) {
 		picture(who);
 	} else if (!strncmp(line, "/visit ", 7)) {

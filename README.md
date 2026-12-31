@@ -3,9 +3,9 @@
 <p align="center">private xmpp chat and voice calls in your terminal, over i2p, tor or clearnet.</p>
 <p align="center"><a href="#install">install</a> · <a href="#your-first-chat">your first chat</a> · <a href="#before-you-rely-on-it">before you rely on it</a></p>
 
-![clove: a chat with a picture, an incoming call, and a look through the themes](docs/demo.gif)
+![clove: a chat with profile pictures and a photo, an incoming call, and a look through the themes](docs/demo.gif)
 
-<p align="center"><sub>the real program with made-up friends. pictures are this sharp in terminals like kitty and foot, or on x11 with ueberzugpp. elsewhere they are blocks of colour.</sub></p>
+<p align="center"><sub>the real program with made-up friends. pictures are this sharp in terminals like kitty and foot, or on x11 with ueberzugpp. elsewhere they are blocks of colour, and people get a box with their first letter.</sub></p>
 
 ## why clove
 
@@ -22,6 +22,7 @@ clove does it differently. calls go over [i2p](https://i2pd.website), so neither
 ## what else is in it
 
 - private groups, replies, edits, reactions, search and messages that disappear after a while
+- your friends' faces in the list of chats and next to what they write, like in any texting app. clove keeps them in your encrypted account file and asks for new ones when you open a chat, not every time it starts
 - files, and pictures right in the chat. jpg, png and webp photos lose the place and time hidden in them first
 - public groups too. they are the one thing that isn't encrypted, and clove tells you so before you go in
 - a lock for when you get up, and two chats side by side when there is room

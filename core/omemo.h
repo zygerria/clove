@@ -54,6 +54,7 @@ char *omemo_link(void);
 void omemo_pair(const char *who, const char *keys);
 int omemo_clear(const char *who);
 void omemo_plain(const char *who, int on);
+void omemo_older(const char *who, int on);
 void omemo_release(const char *who);
 void omemo_forget(const char *print);
 void omemo_seen(const char *who);

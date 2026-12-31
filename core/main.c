@@ -999,7 +999,7 @@ static void
 trim(void)
 {
 	static const char *const keep[] = { "name", "domain", "host", "pass", "plain", "route", "stun",
-		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "clear/", "room/",
+		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "clear/", "older/", "room/",
 		"open/", "log/",
 		"pq/key/", "o2/key/", "o0/key/" };
 	const char *k = NULL, *next;
@@ -2171,6 +2171,8 @@ command(void)
 			allow(who);
 		omemo_plain(who, !rest || strcmp(rest, "off"));
 	}
+	else if (!strncmp(line, "/older ", 7) && strchr(who, '@'))
+		omemo_older(who, !rest || strcmp(rest, "off"));
 	else if (!strcmp(line, "/link"))
 		give();
 	else if (!strncmp(line, "/pair ", 6) && rest) {
@@ -2247,7 +2249,7 @@ command(void)
 	    (!file_preview(who, rest) && !omemo_send(who, rest))))
 		puts("use: name@server message, /keys name@server, "
 		    "/verify name@server fingerprint, /unverify name@server "
-		    "fingerprint, /plain name@server, /plain name@server off, /link, /pair name@server keys, /forget fingerprint, /block name@server, "
+		    "fingerprint, /plain name@server, /plain name@server off, /older name@server, /older name@server off, /link, /pair name@server keys, /forget fingerprint, /block name@server, "
 		    "/unblock name@server, /timer name@server 1 week, /seen on, /seen off, /seen name@server, "
 		    "/create group@server, /join group@server, /public group@server name, "
 		    "/leave group@server, "

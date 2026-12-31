@@ -50,7 +50,7 @@ enum { HALLS = 32, EC = 100, KEM = 32, DEVICES = 128, TRIES = 8, FRESH = 600, AS
 	JID = 180, NAME = 256, PIN = 2592, HEARTBEAT = 53,
 	RECENT = 256, REPEATS = 64, RETRY = 30, PATIENCE = 150,
 	CROWD = 256, LATE = 256, TARGETS = 1024, QUIET = 900, STRANGERS = 64, MOST = 1024 };
-enum { WAIT = -1, QUANTUM, TWO, OLD, KINDS, INFO = KINDS, OWNERS, ADMINS, MEMBERS };
+enum { WAIT = -1, QUANTUM, TWO, OLD, KINDS, INFO = KINDS, OWNERS, ADMINS, MEMBERS, LOST };
 enum { OUT, JOINING, CREATING, IN, SHUT };
 enum { SENT, DELIVERED, SEEN };
 
@@ -160,7 +160,7 @@ static time_t started, wiped;
 static int twice(const char *from, const char *id, const char *body);
 static void kick(const char *jid);
 static void expire(void);
-static int hybrid(const char *jid);
+static int newest(const char *jid);
 static const char *reason(struct node *n);
 static void unpack(void);
 static void catchup(struct room *r);
@@ -1995,7 +1995,7 @@ omemo_signal(const char *to, const char *extra)
 	char jid[JID + 1];
 
 	return bare(jid, to) && strcmp(jid, me) && !room(jid) && omemo_known(jid) &&
-	    transmit(hybrid(jid) ? QUANTUM : TWO, jid, NULL, extra, 0);
+	    transmit(newest(jid) ? QUANTUM : TWO, jid, NULL, extra, 0);
 }
 
 unsigned long
@@ -2044,7 +2044,27 @@ hybrid(const char *jid)
 }
 
 static int
-person(const char *jid)
+newest(const char *jid)
+{
+	return hybrid(jid) && !*store_text(about("older", jid));
+}
+
+static int
+sessions(int k, const char *jid)
+{
+	const char *l;
+	uint32_t id;
+
+	for (l = devices(k, jid); *l; ) {
+		l = device(l, &id);
+		if (reaches(k, jid, id) && store_get(path(k, "session", jid, id), NULL))
+			return 1;
+	}
+	return 0;
+}
+
+static int
+person(const char *jid, int alone)
 {
 	struct ask *a = ask(QUANTUM, jid, 0);
 	const char *l;
@@ -2054,7 +2074,16 @@ person(const char *jid)
 
 	if (a && a->pending)
 		return WAIT;
-	if (!a || a->bad || hybrid(jid))
+	if (alone && *store_text(about("older", jid))) {
+		if (!ready(QUANTUM, jid))
+			return WAIT;
+		if (sessions(QUANTUM, jid)) {
+			put(about("older", jid), "");
+			ui_note(jid, "their app has post-quantum keys again, from here on "
+			    "those are used");
+		}
+	}
+	if (!a || a->bad || (alone ? newest(jid) : hybrid(jid)))
 		return ready(QUANTUM, jid) & ready(QUANTUM, me) ? QUANTUM : WAIT;
 	for (k = TWO; k < KINDS; k++)
 		waiting |= !ready(k, jid) | !ready(k, me);
@@ -2093,7 +2122,7 @@ omemo_quantum(const char *to)
 	if (!bare(jid, to))
 		return 0;
 	n = crowd(jid);
-	for (i = 0; i < n && hybrid(people[i]); i++)
+	for (i = 0; i < n && (room(jid) ? hybrid(people[i]) : newest(people[i])); i++)
 		;
 	return n && i == n;
 }
@@ -2125,7 +2154,7 @@ route(const char *jid)
 	int k, best = QUANTUM, waiting = 0, weak = 0;
 
 	if (!r)
-		return person(jid);
+		return person(jid, 1);
 	if (r->state != IN || !r->caught)
 		return WAIT;
 	if (public(jid))
@@ -2137,7 +2166,7 @@ route(const char *jid)
 	n = crowd(jid);
 	waiting = !ready(QUANTUM, me);
 	for (i = 0; i < n; i++) {
-		k = person(people[i]);
+		k = person(people[i], 0);
 		waiting |= k == WAIT;
 		weak |= k > QUANTUM;
 	}
@@ -2151,7 +2180,7 @@ route(const char *jid)
 	for (k = 0; k < KINDS; k++) {
 		for (count = i = 0; i < n; i++)
 			count += trusted(k, people[i]) &&
-			    (k != TWO || person(people[i]) != OLD);
+			    (k != TWO || person(people[i], 0) != OLD);
 		if (count > most) {
 			most = count;
 			best = k;
@@ -2207,26 +2236,69 @@ failed(int k, const char *jid)
 }
 
 static int
-sessions(int k, const char *jid)
+left(const char *jid)
 {
-	const char *l;
-	uint32_t id;
+	int k, waiting = 0;
 
-	for (l = devices(k, jid); *l; ) {
-		l = device(l, &id);
-		if (reaches(k, jid, id) && store_get(path(k, "session", jid, id), NULL))
-			return 1;
+	for (k = 0; k < KINDS; k++)
+		waiting |= !ready(k, jid);
+	if (waiting)
+		return WAIT;
+	for (k = 0; k < KINDS; k++) {
+		if (sessions(k, jid) || doubted(k, jid))
+			return k;
+		if (!find(k, jid, 0) || failed(k, jid))
+			return LOST;
 	}
-	return 0;
+	return KINDS;
+}
+
+static int
+agreed(const char *jid)
+{
+	const char *s = store_text(about("clear", jid));
+
+	return *s == '2' || (*s && keyless(jid));
 }
 
 static void
-unkeyed(struct letter *l)
+back(const char *jid)
 {
+	int open = *store_text(about("clear", jid)) != 0;
+
+	if (!open && !*store_text(about("once/gone", jid)))
+		return;
+	put(about("clear", jid), "");
+	put(about("once/gone", jid), "");
+	ui_plain(jid, 0);
+	if (open)
+		ui_note(jid, "their app can encrypt again, so from here on what you write is "
+		    "encrypted");
+}
+
+static void
+unkeyed(struct letter *l, int older)
+{
+	int first = keyless(l->to);
+
 	if (!l->told)
-		ui_plain(l->to, 1);
+		ui_plain(l->to, first ? 1 : older ? 4 : 3);
 	l->told = l->late = 1;
-	once("plain", l->to, "1", "their app can't get encrypted messages, so this waits. maybe "
+	if (older) {
+		put(about("clear", l->to), "");
+		once("gone", l->to, "2", "their post-quantum keys are gone, only the older omemo "
+		    "is left, so this waits. either they use another app now, or a server hides "
+		    "the new keys. ask them some other way first. /older uses the older one, "
+		    "that is still encrypted");
+	} else if (!first) {
+		once("gone", l->to, "1", "they could get encrypted messages before and now their "
+		    "keys are gone, so this waits. either they use another app now, or a server "
+		    "hides the keys to read along. ask them some other way first. /plain lets "
+		    "you write without encryption, then your server and theirs can read "
+		    "everything");
+	}
+	if (first)
+		once("plain", l->to, "1", "their app can't get encrypted messages, so this waits. maybe "
 	    "omemo is only turned off there. /plain lets you write without encryption, but then "
 	    "your server and theirs can read everything");
 }
@@ -2252,7 +2324,7 @@ static void
 kick(const char *jid)
 {
 	struct letter **p, *l;
-	int all = !strcmp(jid, me), k, i, lost, ok, person, open;
+	int all = !strcmp(jid, me), k, kind, lost, ok, person, open;
 
 	for (p = &letters; (l = *p); ) {
 		since = l->turn;
@@ -2262,21 +2334,31 @@ kick(const char *jid)
 			continue;
 		}
 		if (!room(l->to) && strcmp(l->to, me) && doubted(k, l->to)) {
+			back(l->to);
 			hold(l);
 			p = &l->next;
 			continue;
 		}
 		person = !room(l->to) && strcmp(l->to, me);
-		open = person && keyless(l->to);
-		lost = !room(l->to) && failed(k, l->to);
-		for (i = 0; open && i < KINDS; i++)
-			lost |= failed(i, l->to);
-		if (!lost && open && !*store_text(about("clear", l->to))) {
-			unkeyed(l);
+		kind = k;
+		if (!room(l->to) && failed(k, l->to))
+			kind = LOST;
+		else if (person && !sessions(k, l->to))
+			kind = left(l->to);
+		if (kind == WAIT) {
 			p = &l->next;
 			continue;
 		}
-		if (!lost && person && !open && !sessions(k, l->to)) {
+		lost = kind == LOST;
+		open = kind == KINDS;
+		if (open ? !agreed(l->to) : k == QUANTUM && (kind == TWO || kind == OLD)) {
+			unkeyed(l, !open);
+			p = &l->next;
+			continue;
+		}
+		if (person && kind == k)
+			back(l->to);
+		if (!lost && !open && kind != k) {
 			if (!l->late++)
 				ui_note(l->to, "their app has no encryption keys that work right "
 				    "now, this waits and is tried again");
@@ -4496,7 +4578,7 @@ omemo_release(const char *who)
 	for (l = letters, turns++; l; l = l->next)
 		if (!who || !strcmp(l->to, who)) {
 			l->turn = turns;
-			l->told = l->shut = 0;
+			l->told = l->shut = l->late = 0;
 			eager = 1;
 		}
 }
@@ -4707,14 +4789,34 @@ omemo_plain(const char *who, int on)
 
 	if (!bare(jid, who) || !strchr(jid, '@') || !strcmp(jid, me) || omemo_room(jid))
 		return;
-	if (on && !keyless(jid)) {
+	if (on && !keyless(jid) && strcmp(store_text(about("once/gone", jid)), "1")) {
 		ui_note(jid, "their app can encrypt, so what you write stays encrypted");
 		return;
 	}
-	put(about("clear", jid), on ? "1" : "");
+	put(about("clear", jid), !on ? "" : keyless(jid) ? "1" : "2");
 	if (!save())
 		return;
 	ui_plain(jid, on ? 2 : 0);
 	ui_note(jid, on ? "not encrypted from here on, /plain off stops this" : "nothing goes out without encryption anymore");
+	omemo_release(jid);
+}
+
+void
+omemo_older(const char *who, int on)
+{
+	char jid[JID + 1];
+
+	if (!bare(jid, who) || !strchr(jid, '@') || !strcmp(jid, me) || omemo_room(jid))
+		return;
+	if (on && strcmp(store_text(about("once/gone", jid)), "2")) {
+		ui_note(jid, "clove uses the best encryption their app has already");
+		return;
+	}
+	put(about("older", jid), on ? "1" : "");
+	if (!save())
+		return;
+	ui_plain(jid, 0);
+	ui_note(jid, on ? "the older omemo is used from here on, until their app has post-quantum "
+	    "keys again. /older off stops this" : "the older omemo is not used anymore");
 	omemo_release(jid);
 }

@@ -87,7 +87,7 @@ you can write before that, also while your friend is offline. it goes out encryp
 - pick the same kind of server as your friend. i2p servers and normal ones usually can't reach each other. you can have an account on both, `/account` switches between them.
 - most servers never see your password when you log in. a few, like disroot and monocles, only take the password itself. clove tells you and asks first. use one there that you use nowhere else.
 - a direct call shows your ip address to the other side. clove warns you and asks first.
-- some friends use an app without encryption, or have it turned off. then your message waits, and `/plain` lets you write anyway, after telling you who can read it. that chat stays marked as not encrypted, and clove encrypts again by itself once their app can.
+- some friends use an app without encryption, or have it turned off. then your message waits, and `/plain` lets you write anyway, after telling you who can read it. that chat stays marked as not encrypted, and clove encrypts again by itself once their app can. if they had encryption before and it is gone, clove tells you to ask them first, because a server could be hiding it.
 - with friends who use another app, the encryption is usually the older one, without the post-quantum part. we tested messages and replies with one real app so far, poezio.
 
 [STATUS.md](STATUS.md) is the long version: everything clove can do, what was never tested, and where its protection ends.

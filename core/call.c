@@ -580,6 +580,7 @@ static void
 over(const char *why)
 {
 	share_ended();
+	(void)net_warm(0);
 	if (*why)
 		ui_note(peer, why);
 	if (wire >= 0)
@@ -966,6 +967,8 @@ call_tick(void)
 		} else if (*s == '+') {
 			since = time(NULL);
 			live = 1;
+			if (!direct)
+				(void)net_warm(1);
 			dprintf(wire, "mic %d\n", !muted);
 			show();
 			ui_note(peer, "connected, you can talk. /hangup ends it");

@@ -17,7 +17,8 @@
 #include "net.h"
 
 char net_error[256];
-static int session = -1, tor;
+static int session = -1, warm = -1, tor;
+static char called[40];
 static char circuit[33];
 static char chosen[22];
 
@@ -112,16 +113,20 @@ get(int fd, void *buf, size_t n)
 }
 
 static int
-ask(int fd, const char *cmd, char *reply, size_t size)
+replied(int fd, char *reply, size_t size)
 {
 	size_t n = 0;
 
-	if (!put(fd, cmd, strlen(cmd)))
-		return 0;
 	while (n < size - 1 && get(fd, reply + n, 1) && reply[n] != '\n')
 		n++;
 	reply[n] = 0;
 	return strstr(reply, " RESULT=OK") != NULL;
+}
+
+static int
+ask(int fd, const char *cmd, char *reply, size_t size)
+{
+	return put(fd, cmd, strlen(cmd)) && replied(fd, reply, size);
 }
 
 static int
@@ -199,21 +204,59 @@ sam_connect(const char *host, const char *port)
 }
 
 int
+net_warm(int on)
+{
+	static int made;
+	char cmd[512], reply[4096];
+	int fd;
+
+	if (on == (warm >= 0))
+		return 1;
+	if (!on) {
+		close(warm);
+		warm = -1;
+		return 1;
+	}
+	if ((fd = sam_open(reply, sizeof reply)) < 0)
+		return 0;
+	snprintf(called, sizeof called, "s%ld-%d", (long)getpid(), ++made);
+	snprintf(cmd, sizeof cmd, "SESSION CREATE STYLE=STREAM ID=%s "
+	    "DESTINATION=TRANSIENT SIGNATURE_TYPE=7 "
+	    "i2cp.leaseSetEncType=6,4 inbound.quantity=%s "
+	    "outbound.quantity=%s\n", called, tunnels, tunnels);
+	if (!put(fd, cmd, strlen(cmd)))
+		return fail(fd, "the i2p router made no session") > 0;
+	warm = fd;
+	return 1;
+}
+
+int
+net_warmed(void)
+{
+	return warm;
+}
+
+int
 net_listen(char *out, size_t size)
 {
+	static const char me[] = "NAMING LOOKUP NAME=ME\n";
 	char reply[4096], *p;
 
-	if (session < 0 && !sam_session())
+	if (!net_warm(1))
 		return 0;
-	if (!ask(session, "NAMING LOOKUP NAME=ME\n", reply, sizeof reply) ||
-	    !(p = strstr(reply, " VALUE=")))
-		return fail(-1, "bad answer from the i2p router") > 0;
-	p += 7;
-	p[strcspn(p, " \r")] = 0;
-	if (strlen(p) >= size)
-		return fail(-1, "i2p address too long") > 0;
-	strcpy(out, p);
-	return 1;
+	if (put(warm, me, sizeof me - 1))
+		while (replied(warm, reply, sizeof reply)) {
+			if (strncmp(reply, "NAMING", 6) || !(p = strstr(reply, " VALUE=")))
+				continue;
+			p += 7;
+			p[strcspn(p, " \r")] = 0;
+			if (strlen(p) >= size)
+				return fail(-1, "i2p address too long") > 0;
+			strcpy(out, p);
+			return 1;
+		}
+	(void)net_warm(0);
+	return fail(-1, "the i2p router made no session") > 0;
 }
 
 int
@@ -224,7 +267,7 @@ net_accept(void)
 
 	if ((fd = sam_open(reply, sizeof reply)) < 0)
 		return -1;
-	snprintf(cmd, sizeof cmd, "STREAM ACCEPT ID=c%ld SILENT=false\n", (long)getpid());
+	snprintf(cmd, sizeof cmd, "STREAM ACCEPT ID=%s SILENT=false\n", called);
 	if (!ask(fd, cmd, reply, sizeof reply))
 		return fail(fd, *reply ? reply : "no answer from the i2p router");
 	return fd;
@@ -237,10 +280,10 @@ net_meet(const char *dest)
 	int fd;
 
 	if (!*dest || dest[strspn(dest, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	    "0123456789-~=")] || (session < 0 && !sam_session()))
+	    "0123456789-~=")])
 		return -1;
-	if (snprintf(cmd, sizeof cmd, "STREAM CONNECT ID=c%ld DESTINATION=%s SILENT=false\n",
-	    (long)getpid(), dest) >= (int)sizeof cmd)
+	if (snprintf(cmd, sizeof cmd, "STREAM CONNECT ID=%s DESTINATION=%s SILENT=false\n",
+	    called, dest) >= (int)sizeof cmd)
 		return fail(-1, "i2p address too long");
 	if ((fd = sam_open(reply, sizeof reply)) < 0)
 		return -1;

@@ -21,6 +21,8 @@ void net_patience(int fd, int seconds);
 void net_forget(void);
 int net_packets(int number, char *head, size_t max, char *dest, size_t size);
 int net_packet_port(void);
+int net_warm(int on);
+int net_warmed(void);
 int net_listen(char *out, size_t size);
 int net_accept(void);
 int net_meet(const char *dest);

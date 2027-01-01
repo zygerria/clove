@@ -44,7 +44,7 @@ in a call, press the button or type `/screen`. clove asks what they should see: 
 
 ![looking at somebody's screen, making it quieter and sharper](docs/watch.gif)
 
-their screen is a normal window, so make it as big as you like, press `f` for fullscreen or move it to another workspace. both of you can change the picture while it runs: smooth for films, sharp for reading, light for a slow connection. on a direct call that is up to 30 pictures a second, with 1 mbit upload it still was in our tests. over i2p it depends on the tunnels you get, in our tests 20 to 28, a little late and sometimes with a pause, so be patient with it. it works on x11 for now, not on wayland.
+their screen is a normal window, so make it as big as you like, press `f` for fullscreen or move it to another workspace. both of you can change the picture while it runs: smooth for films, sharp for reading, light for a slow connection. on a direct call that is up to 30 pictures a second, with 1 mbit upload it still was in our tests. over i2p it depends on the tunnels you get, in our tests 9 to 24, some seconds late and sometimes with a pause, so be patient with it. it works on x11 for now, not on wayland.
 
 ## install
 

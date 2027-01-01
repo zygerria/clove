@@ -1149,7 +1149,7 @@ prepare(int show)
 		if ((udp = net_direct(own, sizeof own)) < 0)
 			quit(net_error);
 		(void)setsockopt(udp, SOL_SOCKET, SO_RCVBUF, &(int){ QUEUE }, sizeof(int));
-	} else if (!net_listen(own, sizeof own)) {
+	} else if (!net_listen(own, sizeof own) && !net_listen(own, sizeof own)) {
 		quit(net_error);
 	}
 	if (direct || !show)
@@ -1274,7 +1274,7 @@ spawn(int show)
 	line = p[1];
 	prctl(PR_SET_PDEATHSIG, SIGKILL);
 	for (fd = 3; fd < 1024; fd++)
-		if (fd != line)
+		if (fd != line && fd != net_warmed())
 			close(fd);
 	if (show)
 		OPENSSL_cleanse(theirkey, KEY);

@@ -23,6 +23,7 @@
 #include "call.h"
 #include "net.h"
 #include "omemo.h"
+#include "share.h"
 #include "store.h"
 
 #define NS "urn:clove:call:0"
@@ -44,7 +45,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t next, high, sent;
 static int started, playing, begun, line, net[LINES], headlen[LINES];
 static unsigned long played, lost;
-static volatile int hush, spoken, heard;
+static volatile int hush, deaf, spoken, heard;
 static unsigned char sendkey[KEY], recvkey[KEY];
 static char head[LINES][ONE + 64], name[LINES][64], own[LINES][ONE];
 static struct sockaddr_in to[LINES];
@@ -55,21 +56,21 @@ static char peer[256], id[33], address[ADDRESS], theirs[ADDRESS];
 static unsigned char mykey[KEY], theirkey[KEY];
 static int state, wire = -1;
 static size_t waiting;
-static int asking, live, muted, you, them, bad;
+static int asking, live, muted, silenced, you, them, bad;
 static unsigned long was, missing;
 static char wanted[256];
 static unsigned long partner;
 static time_t since;
 static pid_t worker;
 
-static void
+void
 hex(char *out, const unsigned char *in, size_t n)
 {
 	for (; n--; in++, out += 2)
 		sprintf(out, "%02x", *in);
 }
 
-static int
+int
 unhex(unsigned char *out, const char *s, size_t n)
 {
 	unsigned c;
@@ -355,6 +356,8 @@ listen_in(void *arg)
 	do {
 		frame(dec, pcm);
 		loud(&heard, pcm);
+		if (deaf)
+			memset(pcm, 0, sizeof pcm);
 	} while (pa_simple_write(out, pcm, sizeof pcm, NULL) >= 0);
 	quit("the speakers stopped");
 	return arg;
@@ -381,8 +384,11 @@ told(void)
 	if (got <= 0)
 		_exit(0);
 	s[n += got] = 0;
-	while (!strncmp(s, "mic ", 4) && (end = strchr(s, '\n'))) {
-		hush = s[4] == '0';
+	while ((!strncmp(s, "mic ", 4) || !strncmp(s, "ear ", 4)) && (end = strchr(s, '\n'))) {
+		if (*s == 'm')
+			hush = s[4] == '0';
+		else
+			deaf = s[4] == '0';
 		n -= end + 1 - s;
 		memmove(s, end + 1, n + 1);
 	}
@@ -546,6 +552,19 @@ signal_peer(const char *what, const char *more)
 	return omemo_signal(peer, s);
 }
 
+int
+call_send(const char *what, const char *more)
+{
+	return signal_peer(what, more);
+}
+
+const char *
+call_live(int *way)
+{
+	*way = direct;
+	return state == TALKING && live ? peer : NULL;
+}
+
 static void
 show(void)
 {
@@ -554,12 +573,13 @@ show(void)
 
 	ui_call(asking == START ? wanted : peer, asking ? "asking" : live ? "talking" :
 	    names[state], direct || asking, live ? (long)(time(NULL) - since) : 0,
-	    !muted, you, them, bad);
+	    !muted, !silenced, you, them, bad);
 }
 
 static void
 over(const char *why)
 {
+	share_ended();
 	if (*why)
 		ui_note(peer, why);
 	if (wire >= 0)
@@ -573,7 +593,7 @@ over(const char *why)
 	worker = 0;
 	state = IDLE;
 	asking = NOTHING;
-	live = muted = you = them = bad = 0;
+	live = muted = silenced = you = them = bad = 0;
 	was = missing = 0;
 	show();
 	*address = *theirs = 0;
@@ -832,6 +852,18 @@ call_mic(void)
 }
 
 void
+call_voice(void)
+{
+	if (!live) {
+		ui_note("", "there is no call");
+		return;
+	}
+	silenced = !silenced;
+	dprintf(wire, "ear %d\n", !silenced);
+	show();
+}
+
+void
 call_heard(const char *from, unsigned long device, struct node *n)
 {
 	const char *what = node_attr(n, "do"), *a = node_attr(n, "address");
@@ -878,6 +910,9 @@ call_heard(const char *from, unsigned long device, struct node *n)
 		show();
 	} else if (device != partner && state != CALLING) {
 		return;
+	} else if (state == TALKING && (!strcmp(what, "screen") || !strcmp(what, "watch") ||
+	    !strcmp(what, "show") || !strcmp(what, "blind"))) {
+		share_heard(from, what, n);
 	} else if (!strcmp(what, "open") && state == RINGING) {
 		over("answered on another device");
 	} else if (!strcmp(what, "open") && state == ANSWERED && !*theirs) {

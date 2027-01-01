@@ -28,6 +28,7 @@
 #define MORE "this server wants more than a name and a password. sign up on its " \
     "website, then use that account here"
 #define SM "urn:xmpp:sm:3"
+#define TIES "urn:xmpp:sasl-cb:0"
 #define BIND "urn:ietf:params:xml:ns:xmpp-bind"
 
 enum { MAXSTANZA = 1 << 20, MAXDEPTH = 64, MAXTREE = 16 * MAXSTANZA, PLACES = 8 };
@@ -503,9 +504,9 @@ xmpp_parse(const char *s, size_t len)
 }
 
 int
-xmpp_wait(int other, int file, int call)
+xmpp_wait(int other, int file, int call, int share)
 {
-	struct pollfd p[4];
+	struct pollfd p[5];
 	int n, flags;
 
 	handled();
@@ -520,9 +521,12 @@ xmpp_wait(int other, int file, int call)
 		p[1].fd = other;
 		p[2].fd = file;
 		p[3].fd = call;
-		p[0].events = p[1].events = p[2].events = p[3].events = POLLIN;
-		p[0].revents = p[1].revents = p[2].revents = p[3].revents = 0;
-		n = poll(p, 4, SSL_pending(ssl) ? 0 : 60000);
+		p[4].fd = share;
+		for (n = 0; n < 5; n++) {
+			p[n].events = POLLIN;
+			p[n].revents = 0;
+		}
+		n = poll(p, 5, SSL_pending(ssl) ? 0 : 60000);
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (n > 0 && p[1].revents)
@@ -531,6 +535,8 @@ xmpp_wait(int other, int file, int call)
 			return 4;
 		if (n > 0 && p[3].revents)
 			return 5;
+		if (n > 0 && p[4].revents)
+			return 6;
 		if (n < 0 || (!n && !SSL_pending(ssl))) {
 			if (n < 0 || !nudge())
 				return fail("no answer from the server");
@@ -931,7 +937,60 @@ offered(const char *mech)
 int
 xmpp_bare(void)
 {
-	return offered("PLAIN") && !offered("SCRAM-SHA-256") && !offered("SCRAM-SHA-1");
+	return offered("PLAIN") && !offered("SCRAM-SHA-256") && !offered("SCRAM-SHA-1") &&
+	    !offered("SCRAM-SHA-256-PLUS") && !offered("SCRAM-SHA-1-PLUS");
+}
+
+static int
+ties(const char *type)
+{
+	struct node *n = node_get(features, TIES " sasl-channel-binding");
+
+	for (n = n ? n->child : NULL; n; n = n->next)
+		if (!*type || !strcmp(node_attr(n, "type"), type))
+			return 1;
+	return 0;
+}
+
+static int
+tie(int plus, const char **head, unsigned char *out, unsigned *len)
+{
+	static const char label[] = "EXPORTER-Channel-Binding";
+	X509 *cert;
+	int nid;
+
+	*len = 0;
+	*head = plus || ties("") ? "n,," : "y,,";
+	if (!ties(""))
+		return 1;
+	if (!plus)
+		return fail("the server contradicts itself about its login, "
+		    "someone may be in the middle");
+	if (ties("tls-exporter") && SSL_version(ssl) == TLS1_3_VERSION) {
+		if (SSL_export_keying_material(ssl, out, 32, label, sizeof label - 1,
+		    (const unsigned char *)"", 0, 1) != 1)
+			return fail("could not tie the login to this connection");
+		*head = "p=tls-exporter,,";
+		*len = 32;
+		return 1;
+	}
+	if (!ties("tls-server-end-point") && ties("tls-unique") &&
+	    SSL_version(ssl) == TLS1_2_VERSION && (*len = SSL_get_finished(ssl, out, EVP_MAX_MD_SIZE))) {
+		*head = "p=tls-unique,,";
+		return 1;
+	}
+	if (!ties("tls-server-end-point"))
+		return fail("the server ties logins to the connection in a way clove doesn't know, "
+		    "someone may be in the middle");
+	if (!(cert = SSL_get0_peer_certificate(ssl)) ||
+	    !X509_get_signature_info(cert, &nid, NULL, NULL, NULL))
+		return fail("could not tie the login to this connection");
+	if (nid == NID_undef || nid == NID_md5 || nid == NID_sha1)
+		nid = NID_sha256;
+	if (!EVP_get_digestbynid(nid) || !X509_digest(cert, EVP_get_digestbynid(nid), out, len))
+		return fail("could not tie the login to this connection");
+	*head = "p=tls-server-end-point,,";
+	return 1;
 }
 
 static int
@@ -960,22 +1019,30 @@ simple(const char *user, const char *pass)
 static int
 scram(const char *user, const char *pass)
 {
-	const EVP_MD *md = offered("SCRAM-SHA-256") ? EVP_sha256() : EVP_sha1();
-	unsigned char rnd[18], salted[64], key[64], stored[64], sig[64], raw[1024];
-	char nonce[25], first[1400], last[1100], all[4096], b64[2048], *r, *s, *i;
-	unsigned len, k;
+	int best = offered("SCRAM-SHA-256") || offered("SCRAM-SHA-256-PLUS"),
+	    plus = offered(best ? "SCRAM-SHA-256-PLUS" : "SCRAM-SHA-1-PLUS");
+	const EVP_MD *md = best ? EVP_sha256() : EVP_sha1();
+	unsigned char rnd[18], salted[64], key[64], stored[64], sig[64], raw[1024],
+	    bond[32 + EVP_MAX_MD_SIZE];
+	char nonce[25], first[1400], last[1300], all[4096], b64[2048], tied[160], *r, *s, *i;
+	const char *head;
+	unsigned len, k, size;
 	int n, iter;
 	struct node *a;
 
-	if (!offered("SCRAM-SHA-256") && !offered("SCRAM-SHA-1"))
+	if (!best && !plus && !offered("SCRAM-SHA-1"))
 		return fail("the server has no safe login method");
+	if (!tie(plus, &head, bond + 32, &size))
+		return 0;
+	memcpy(bond + 32 - strlen(head), head, strlen(head));
+	EVP_EncodeBlock((unsigned char *)tied, bond + 32 - strlen(head), strlen(head) + size);
 	if (RAND_bytes(rnd, sizeof rnd) != 1)
 		return fail("no randomness");
 	EVP_EncodeBlock((unsigned char *)nonce, rnd, sizeof rnd);
-	n = snprintf(first, sizeof first, "n,,n=%s,r=%s", user, nonce);
+	n = snprintf(first, sizeof first, "%sn=%s,r=%s", head, user, nonce);
 	EVP_EncodeBlock((unsigned char *)b64, (unsigned char *)first, n);
-	if (!xmpp_send("<auth xmlns='" SASL "' mechanism='SCRAM-SHA-%s'>%s</auth>",
-	    md == EVP_sha1() ? "1" : "256", b64) ||
+	if (!xmpp_send("<auth xmlns='" SASL "' mechanism='SCRAM-SHA-%s%s'>%s</auth>",
+	    best ? "256" : "1", *head == 'p' ? "-PLUS" : "", b64) ||
 	    !(a = expect(SASL " challenge")))
 		return 0;
 	n = xmpp_unbase64(a->text, raw, sizeof raw - 1);
@@ -983,7 +1050,7 @@ scram(const char *user, const char *pass)
 	if (n < 0)
 		return fail("bad login challenge");
 	raw[n] = 0;
-	snprintf(all, sizeof all, "%s,%s", first + 3, (char *)raw);
+	snprintf(all, sizeof all, "%s,%s", first + strlen(head), (char *)raw);
 	if (strncmp((r = (char *)raw), "r=", 2) || !(s = strstr(r, ",s=")) ||
 	    !(i = strstr(s, ",i=")) || strncmp(r + 2, nonce, strlen(nonce)))
 		return fail("bad login challenge");
@@ -991,7 +1058,7 @@ scram(const char *user, const char *pass)
 	iter = atoi(i + 3);
 	if (iter < 4096 || iter > 10000000)
 		return fail("bad login challenge");
-	snprintf(last, sizeof last, "c=biws,%s", r);
+	snprintf(last, sizeof last, "c=%s,%s", tied, r);
 	strncat(all, ",", sizeof all - strlen(all) - 1);
 	strncat(all, last, sizeof all - strlen(all) - 1);
 	if ((n = xmpp_unbase64(s + 3, sig, sizeof sig)) < 0)
@@ -1024,7 +1091,9 @@ scram(const char *user, const char *pass)
 static void
 forget(void)
 {
+	static const char ask[] = "<iq type='get' id='roster'><query xmlns='jabber:iq:roster'/></iq>";
 	struct out **p = &unsent, *o;
+	int i;
 
 	while ((o = *p)) {
 		if (!strncmp(o->text, "<message", 8) || !strncmp(o->text, "<iq type='set'", 14) ||
@@ -1037,11 +1106,13 @@ forget(void)
 		free(o);
 	}
 	unsent_end = p;
-	o = need(calloc(1, sizeof *o));
-	o->text = need(strdup(xmpp_presence));
-	if (!(o->next = unsent))
-		unsent_end = &o->next;
-	unsent = o;
+	for (i = 0; i < 2; i++) {
+		o = need(calloc(1, sizeof *o));
+		o->text = need(strdup(i ? ask : xmpp_presence));
+		if (!(o->next = unsent))
+			unsent_end = &o->next;
+		unsent = o;
+	}
 }
 
 static int

@@ -32,6 +32,7 @@
 #define ERRORS "urn:ietf:params:xml:ns:xmpp-stanzas"
 #define CARBONS "urn:xmpp:carbons:2"
 #define FORWARD "urn:xmpp:forward:0"
+#define CAPS "http://jabber.org/protocol/caps"
 #define DISCO "http://jabber.org/protocol/disco#info"
 #define ITEMS "http://jabber.org/protocol/disco#items"
 #define MAM "urn:xmpp:mam:2"
@@ -132,7 +133,7 @@ static const char *const listtag[] = { "devices", "devices", "list" };
 static const char *const title[] = { "PQ-OMEMO2", "OMEMO2", "OMEMO" };
 static const char *const level[] = { "owner", "admin", "member" };
 static const struct classic *const lib[] = { NULL, &classic2, &classic0 };
-static const char *const features[] = { AXOLOTL ".devicelist+notify", DISCO,
+static const char *const features[] = { AXOLOTL ".devicelist+notify", CAPS, DISCO,
 	PQ ":devices+notify", TIMER, RETRACT, TWOS ":devices+notify", REACT,
 	RECEIPTS };
 
@@ -4204,7 +4205,7 @@ omemo_presence(void)
 	EVP_Digest(b.p, b.len, md, NULL, EVP_sha1(), NULL);
 	EVP_EncodeBlock((uchar *)ver, md, sizeof md);
 	wipe(&b);
-	str(&b, "<presence><c xmlns='http://jabber.org/protocol/caps' "
+	str(&b, "<presence><c xmlns='" CAPS "' "
 	    "hash='sha-1' node='urn:clove' ver='");
 	str(&b, ver);
 	str(&b, "'/></presence>");

@@ -24,11 +24,13 @@
 #include "omemo.h"
 #include "picture.h"
 #include "screen.h"
+#include "share.h"
+#include "sound.h"
 #include "store.h"
 #include "text.h"
 #include "xmpp.h"
 
-enum { LINKS = 256, HISTORY = 500, TIMED = 2000, EARLY = 256 };
+enum { LINKS = 256, HISTORY = 500, TIMED = 2000, EARLY = 256, PANES = 14, CALM = 700 };
 
 struct login {
 	char domain[512], host[512], name[512], pass[256], key[96];
@@ -50,6 +52,12 @@ static const struct {
 	unsigned long seconds;
 } units[] = { { "month", 2592000 }, { "week", 604800 }, { "day", 86400 },
 	{ "hour", 3600 }, { "minute", 60 }, { "second", 1 } };
+static struct {
+	char id[128], name[160];
+} pane[PANES];
+static int panes, looked, listening;
+static char what_id[24], what_name[128];
+static long long filming;
 static time_t soon;
 static char *links[LINKS], *places[LINKS];
 static unsigned long linked, fetching;
@@ -464,27 +472,36 @@ restore(const char *from)
 }
 
 static int
-choose(const char *const (*ways)[2], int n, int at)
+picked(int *at, int n)
 {
 	struct pollfd more = { 0, POLLIN, 0 };
 	char c;
-	int i;
+
+	if (read(0, &c, 1) != 1 || c == 4 || (c == 27 && poll(&more, 1, 30) < 1))
+		return -1;
+	if (c == 27) {
+		if (read(0, &c, 1) == 1 && (c == '[' || c == 'O'))
+			while (read(0, &c, 1) == 1 && (c < '@' || c > '~'))
+				;
+		*at = (*at + (c == 'A' ? n - 1 : c == 'B')) % n;
+		return 0;
+	}
+	return c == '\n' ? 1 : c >= 32 && c < 127 ? c : 0;
+}
+
+static int
+choose(const char *const (*ways)[2], int n, int at)
+{
+	int i, c;
 
 	screen_page("no account here yet", n, "up, down, enter, esc to leave");
 	for (;;) {
 		for (i = 0; i < n; i++)
 			screen_pick(ways[i][0], i, i == at);
 		screen_note(ways[at][1], 0);
-		if (read(0, &c, 1) != 1 || c == 4 || (c == 27 && poll(&more, 1, 30) < 1))
+		if ((c = picked(&at, n)) < 0)
 			return -1;
-		if (c == 27) {
-			if (read(0, &c, 1) == 1 && (c == '[' || c == 'O'))
-				while (read(0, &c, 1) == 1 && (c < '@' || c > '~'))
-					;
-			at = (at + (c == 'A' ? n - 1 : c == 'B')) % n;
-			continue;
-		}
-		if (c == '\n')
+		if (c == 1)
 			return at;
 		if (c > '0' && c <= '0' + n)
 			return c - '1';
@@ -1383,22 +1400,58 @@ appear(int now)
 	free(text);
 }
 
-static void
-wants(struct node *n)
+static int
+whose(char *who, size_t size, const char *from)
 {
-	const char *from = node_attr(n, "from");
-	char who[256], key[270];
 	size_t len = strcspn(from, "/"), i;
 
-	if (len >= sizeof who - 8)
-		return;
+	if (len >= size)
+		return 0;
 	for (i = 0; i < len; i++) {
 		if (from[i] <= ' ' || from[i] > '~')
-			return;
+			return 0;
 		who[i] = tolower((unsigned char)from[i]);
 	}
 	who[len] = 0;
-	if (!strchr(who, '@') || blocked(who))
+	return strchr(who, '@') != NULL;
+}
+
+static int
+roster(struct node *n)
+{
+	struct node *q = node_get(n, "jabber:iq:roster query"), *i;
+	const char *type = node_attr(n, "type"), *from = node_attr(n, "from"), *is;
+	char who[248], me[512], *id;
+	int new = !strcmp(type, "set");
+
+	snprintf(me, sizeof me, "%s@%s", store_text("name"), store_text("domain"));
+	if (!q || strcmp(n->name, "jabber:client iq") || (*from && strcasecmp(from, me)) ||
+	    (!new && (strcmp(type, "result") || strcmp(node_attr(n, "id"), "roster"))))
+		return 0;
+	if (screen_on && !new)
+		puts("~");
+	for (i = q->child; screen_on && i; i = i->next) {
+		is = node_attr(i, "subscription");
+		if (strcmp(i->name, "jabber:iq:roster item") || strchr(node_attr(i, "jid"), '/') ||
+		    !whose(who, sizeof who, node_attr(i, "jid")) || omemo_mine(who) || omemo_room(who))
+			continue;
+		printf("~\t%s\t%d\n", who, !strcmp(is, "remove") ? 0 : strcmp(is, "to") &&
+		    strcmp(is, "both") && !strcmp(node_attr(i, "ask"), "subscribe") ? 1 : 2);
+	}
+	if (new) {
+		id = xmpp_escape(node_attr(n, "id"));
+		xmpp_stanza("<iq type='result' id='%s'/>", id);
+		free(id);
+	}
+	return 1;
+}
+
+static void
+wants(struct node *n)
+{
+	char who[248], key[270];
+
+	if (!whose(who, sizeof who, node_attr(n, "from")) || blocked(who))
 		return;
 	if (!strcmp(node_attr(n, "type"), "error")) {
 		snprintf(key, sizeof key, "add/%s", who);
@@ -1607,19 +1660,34 @@ ui_key(const char *chat, const char *state, int classic, const char *print)
 }
 
 void
-ui_call(const char *chat, const char *what, int direct, long seconds, int mic,
+ui_call(const char *chat, const char *what, int direct, long seconds, int mic, int voice,
     int you, int them, int lost)
 {
-	static int was = 1;
+	static int was = 1, sounded = 1;
 
 	if (!screen_on && mic != was)
 		ui_note(chat, mic ? "your microphone is on" : "your microphone is off");
+	if (!screen_on && *what && voice != sounded)
+		ui_note(chat, voice ? "you hear them again" : "you don't hear them now, they aren't told");
 	was = mic;
+	sounded = voice;
 	if (!strcmp(what, "ringing"))
 		bell(NULL);
 	if (screen_on)
-		printf("v\t%s\t%s\t%d\t%ld\t%d\t%d\t%d\t%d\n", chat, what, direct, seconds,
-		    mic, you, them, lost);
+		printf("v\t%s\t%s\t%d\t%ld\t%d\t%d\t%d\t%d\t%d\n", chat, what, direct, seconds,
+		    mic, voice, you, them, lost);
+}
+
+void
+ui_share(const char *chat, const char *state, const char *what, const char *hear, const int *n)
+{
+	if (!screen_on)
+		return;
+	printf("$\t%s\t%s\t", chat, state);
+	clean(what);
+	putchar('\t');
+	clean(!strcmp(hear, "*") ? "everything" : hear);
+	printf("\t%d\t%d\t%d\t%d\t%d\t%d\n", n[0], n[1], n[2], n[3], n[4], n[5]);
 }
 
 void
@@ -1832,7 +1900,7 @@ handle(struct node *n)
 	omemo_when = 0;
 	file_handle(n);
 	picture_handle(n);
-	if (!strcmp(n->name, "jabber:client iq") &&
+	if (!roster(n) && !strcmp(n->name, "jabber:client iq") &&
 	    (!strcmp(type, "get") || !strcmp(type, "set")) && !omemo_disco(n)) {
 		id = xmpp_escape(node_attr(n, "id"));
 		from = xmpp_escape(node_attr(n, "from"));
@@ -1953,6 +2021,171 @@ prompt(int now, const char *why)
 	screen_typed(0);
 }
 
+static void
+entry(char *name)
+{
+	char *s;
+	int n = 0;
+
+	for (s = name; *s; s++)
+		if ((unsigned char)*s < 32 || *s == 127)
+			*s = ' ';
+	text_plain(name, 1);
+	for (s = name; *s; s++)
+		if ((*s & 0xc0) != 0x80 && n++ == 38)
+			*s-- = 0;
+	snprintf(pane[panes].name, sizeof pane[panes].name, "%s", name);
+	panes++;
+}
+
+static int
+voices(void)
+{
+	static char all[4096];
+	char *s = all, *end;
+	int i;
+
+	for (panes = 0; panes < 2; panes++) {
+		snprintf(pane[panes].id, sizeof pane[panes].id, "%s", panes ? "*" : "");
+		snprintf(pane[panes].name, sizeof pane[panes].name, "%s", panes ? "everything but this call" : "nothing");
+	}
+	if (!sound_list(all, sizeof all))
+		return 0;
+	for (; *s && panes < PANES && (end = strchr(s, '\n')); s = end + 1) {
+		*end = 0;
+		for (i = 0; i < panes && strcmp(pane[i].id, s); i++)
+			;
+		if (i < panes || strlen(s) >= sizeof pane[panes].id)
+			continue;
+		strcpy(pane[panes].id, s);
+		entry(s);
+	}
+	return panes;
+}
+
+static int
+gather(void)
+{
+	static char all[16384];
+	char *s = all, *end, *name;
+
+	for (panes = 0; panes < 3; panes++) {
+		snprintf(pane[panes].id, sizeof pane[panes].id, "%s", (const char *[]){ "", "all", "part" }[panes]);
+		snprintf(pane[panes].name, sizeof pane[panes].name, "%s", (const char *[]){ "nothing",
+		    "the whole screen", "a part, draw it with the mouse" }[panes]);
+	}
+	if (!share_windows(all, sizeof all))
+		return panes;
+	for (; *s && panes < PANES && (end = strchr(s, '\n')); s = end + 1) {
+		*end = 0;
+		if (!(name = strchr(s, ' ')) || name - s >= (int)sizeof pane[panes].id)
+			continue;
+		*name++ = 0;
+		snprintf(pane[panes].id, sizeof pane[panes].id, "%.23s", s);
+		entry(name);
+	}
+	return panes;
+}
+
+static void
+choices(void)
+{
+	int i;
+
+	for (i = 0; i < panes; i++)
+		screen_pick(pane[i].name, i, i == looked);
+	if (listening) {
+		screen_note(!looked ? "they only see it" : looked == 1 ? "they hear all your programs, also ones you start "
+		    "later. never clove itself" : "they hear this program, nothing else", 0);
+		return;
+	}
+	screen_note(!looked ? "nobody sees anything" : looked == 1 ? "they see everything on it, also clove "
+	    "and what pops up" : looked == 2 ? "they see whatever is in there, also what pops up" :
+	    "they see this window, and what lies on top of it", 0);
+}
+
+static long long
+clock_ms(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static void
+film(const char *what)
+{
+	int i;
+
+	if (share_on() || !share_ready() || (screen_on && strcmp(what, "ask"))) {
+		if (share_on())
+			share_stop("nobody sees your screen anymore");
+		if (screen_on)
+			puts("f");
+		return;
+	}
+	gather();
+	if (!screen_on) {
+		if (*what) {
+			snprintf(what_id, sizeof what_id, "%.*s", (int)strcspn(what, " "), what);
+			what += strcspn(what, " ");
+			share_offer(what_id, what_id, *what ? what + 1 : "");
+			return;
+		}
+		puts("this shows them your screen. with the name of a program behind it they hear that too, with * all of them:");
+		for (i = 1; i < panes; i++)
+			printf("/screen %s   %s\n", pane[i].id, pane[i].name);
+		return;
+	}
+	screen_lock();
+	if (!screen_locked) {
+		puts("could not ask what to show\nf");
+		return;
+	}
+	filming = clock_ms();
+	looked = listening = 0;
+	screen_page("what should they see?", panes, "up, down, enter, esc shows nothing");
+	choices();
+}
+
+static int
+filmed(void)
+{
+	int c = picked(&looked, panes);
+
+	if (clock_ms() - filming < CALM) {
+		looked = 0;
+		choices();
+		return 1;
+	}
+	if (c >= 0 && c != 1) {
+		choices();
+		return 1;
+	}
+	if (c > 0 && !listening && looked) {
+		snprintf(what_id, sizeof what_id, "%.23s", pane[looked].id);
+		snprintf(what_name, sizeof what_name, "%s", looked == 2 ? "a part of the screen" : pane[looked].name);
+		if (voices()) {
+			filming = clock_ms();
+			listening = 1;
+			looked = 0;
+			screen_page("what should they hear?", panes, "up, down, enter, esc shows nothing");
+			choices();
+			return 1;
+		}
+		looked = 0;
+		listening = 1;
+	}
+	filming = 0;
+	screen_unlock();
+	if (c > 0 && listening)
+		share_offer(what_id, what_name, pane[looked].id);
+	else
+		puts("nobody sees your screen");
+	return 1;
+}
+
 static int
 ready(const char *who, char *text)
 {
@@ -1972,6 +2205,7 @@ arrange(char *line)
 	who = who ? who + 1 : line + strlen(line);
 	if (!strcmp(line, "/lock")) {
 		rung = 0;
+		share_stop("locked, so the screen is not shown anymore");
 		screen_lock();
 		if (!screen_locked)
 			puts("could not lock the screen\nf");
@@ -2225,6 +2459,8 @@ command(void)
 	char *who = line, *rest, key[256];
 	int c;
 
+	if (filming)
+		return filmed();
 	if (screen_locked)
 		return unlock();
 	if (!fgets(line, sizeof line, stdin)) {
@@ -2334,6 +2570,14 @@ command(void)
 		call_end();
 	else if (!strcmp(line, "/mic"))
 		call_mic();
+	else if (!strcmp(line, "/voice"))
+		call_voice();
+	else if (!strcmp(line, "/screen") || !strncmp(line, "/screen ", 8))
+		film(who);
+	else if (!strcmp(line, "/watch"))
+		share_watch();
+	else if (!strcmp(line, "/stream") || !strncmp(line, "/stream ", 8))
+		share_set(who);
 	else if (!strncmp(line, "/send ", 6) && rest) {
 		befriend(who);
 		owe(who, "2");
@@ -2368,7 +2612,7 @@ command(void)
 		    "/send name@server file, /get number, /view number, /stop, "
 		    "/account name, /accept name@server, /backup, "
 		    "/call name@server i2p, /call name@server direct, "
-		    "/answer, /hangup, /mic, /stun address:port, /delete");
+		    "/answer, /hangup, /mic, /voice, /screen, /watch, /stream, /stun address:port, /delete");
 	else if (*line)
 		omemo_seen(who);
 	return 1;
@@ -2377,7 +2621,7 @@ command(void)
 static int
 idle(int seconds, int done)
 {
-	struct pollfd p[4];
+	struct pollfd p[5];
 	time_t end = time(NULL) + seconds, now = 0;
 	int i;
 
@@ -2387,11 +2631,12 @@ idle(int seconds, int done)
 		p[1].fd = done;
 		p[2].fd = file_fd();
 		p[3].fd = call_fd();
-		for (i = 0; i < 4; i++) {
+		p[4].fd = share_fd();
+		for (i = 0; i < 5; i++) {
 			p[i].events = POLLIN;
 			p[i].revents = 0;
 		}
-		if (poll(p, 4, done >= 0 ? -1 : (end - now) * 1000) <= 0)
+		if (poll(p, 5, done >= 0 ? -1 : (end - now) * 1000) <= 0)
 			continue;
 		if (p[0].revents) {
 			if (!command())
@@ -2400,6 +2645,8 @@ idle(int seconds, int done)
 			file_tick();
 		} else if (p[3].revents) {
 			call_tick();
+		} else if (p[4].revents) {
+			share_tick();
 		} else if (p[1].revents) {
 			return 1;
 		}
@@ -2553,13 +2800,15 @@ run(int plain)
 				omemo_start();
 				file_again();
 			}
-			while ((what = xmpp_wait(0, file_fd(), call_fd()))) {
+			while ((what = xmpp_wait(0, file_fd(), call_fd(), share_fd()))) {
 				if (what == 2 && !command())
 					break;
 				if (what == 4)
 					file_tick();
 				if (what == 5)
 					call_tick();
+				if (what == 6)
+					share_tick();
 				omemo_tick();
 				queued();
 				if (what != 1)

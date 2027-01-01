@@ -23,6 +23,8 @@ clove does it differently. calls go over [i2p](https://i2pd.website), so neither
 
 - private groups, replies, edits, reactions, search and messages that disappear after a while
 - your friends' faces in the list of chats and next to what they write, like in any texting app. clove keeps them in your encrypted account file and asks for new ones when you open a chat, not every time it starts
+- show your screen in a call, with the sound of one program or all of them, never the call itself. clove asks what they should see and hear first, and it stops when you hang up or lock
+- a button in a call that mutes the other person, only for you. they aren't told
 - files, and pictures right in the chat. jpg, png and webp photos lose the place and time hidden in them first
 - public groups too. they are the one thing that isn't encrypted, and clove tells you so before you go in
 - a lock for when you get up, and two chats side by side when there is room
@@ -33,6 +35,16 @@ clove does it differently. calls go over [i2p](https://i2pd.website), so neither
 and 14 themes. one of them uses the colours your terminal already has.
 
 ![six of the themes in clove](docs/themes.png)
+
+## showing your screen
+
+![choosing a window and what they hear, then changing the picture while it runs](docs/share.gif)
+
+in a call, press the button or type `/screen`. clove asks what they should see: everything, a part you draw with the mouse, or one window. then what they should hear: nothing, one program, or all of them but not the call. they get asked too, and nothing is sent before they say yes.
+
+![looking at somebody's screen, making it quieter and sharper](docs/watch.gif)
+
+their screen is a normal window, so make it as big as you like, press `f` for fullscreen or move it to another workspace. both of you can change the picture while it runs: smooth for films, sharp for reading, light for a slow connection. on a direct call that is up to 30 pictures a second, with 1 mbit upload it still was in our tests. over i2p it depends on the tunnels you get, in our tests 20 to 28, a little late and sometimes with a pause, so be patient with it. it works on x11 for now, not on wayland.
 
 ## install
 
@@ -71,7 +83,7 @@ keep both programs in the same folder. ports and the programs clove starts are s
 
 </details>
 
-some extras are nice to have: ueberzugpp for sharp pictures on x11, xclip or wl-clipboard to copy, ffmpeg for music, notify-send for popups.
+some extras are nice to have: ueberzugpp for sharp pictures on x11, xclip or wl-clipboard to copy, ffmpeg for music, notify-send for popups. to show your screen you need ffmpeg and xprop, on x11, and to look at somebody else's ffmpeg and mpv.
 
 ## your first chat
 

@@ -21,11 +21,15 @@ void net_patience(int fd, int seconds);
 void net_forget(void);
 int net_packets(int number, char *head, size_t max, char *dest, size_t size);
 int net_packet_port(void);
+int net_listen(char *out, size_t size);
+int net_accept(void);
+int net_meet(const char *dest);
 int net_direct(char *out, size_t size);
 int net_direct_ready(void);
 int net_stun(const char *addr);
 const char *net_stun_now(void);
-extern const char *notify, *opener, *copier, *player, *stopper;
+extern const char *notify, *opener, *copier, *player, *stopper, *windows, *recorder, *packer,
+    *unpacker, *monitor;
 extern const struct kind {
 	const char *name, *ends, **run, *how;
 } kinds[];

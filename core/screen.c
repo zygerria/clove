@@ -140,6 +140,12 @@ readonly(void)
 	    !syscall(SYS_landlock_restrict_self, fd, 0) && !close(fd);
 }
 
+int
+screen_seal(void)
+{
+	return readonly() && offline();
+}
+
 static void
 clear(void)
 {
@@ -682,6 +688,44 @@ screen_run(const char *run, const char *arg, const char *input)
 			execl("/bin/sh", "sh", "-c", run, "sh", arg, (char *)NULL);
 		_exit(0);
 	}
+	waitpid(p, &end, 0);
+	return !end;
+}
+
+int
+screen_read(const char *run, const char *arg, char *out, size_t size)
+{
+	size_t len = 0;
+	ssize_t n = 0;
+	pid_t p;
+	int fd, pipes[2], end = 1;
+
+	*out = 0;
+	if (pipe(pipes))
+		return 0;
+	if ((p = fork()) < 0) {
+		close(pipes[0]);
+		close(pipes[1]);
+		return 0;
+	}
+	if (!p) {
+		if (dup2(pipes[1], 1) != 1)
+			_exit(1);
+		for (fd = 0; fd < 1024; fd++)
+			if (fd != 1)
+				close(fd);
+		if (!open("/dev/null", O_RDWR) && dup(0) == 2)
+			execl("/bin/sh", "sh", "-c", run, "sh", arg, (char *)NULL);
+		_exit(1);
+	}
+	close(pipes[1]);
+	while (len + 1 < size && (n = read(pipes[0], out + len, size - 1 - len)) != 0)
+		if (n > 0)
+			len += n;
+		else if (errno != EINTR)
+			break;
+	out[len] = 0;
+	close(pipes[0]);
 	waitpid(p, &end, 0);
 	return !end;
 }

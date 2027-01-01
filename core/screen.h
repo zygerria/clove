@@ -25,6 +25,8 @@ void screen_bell(void);
 int screen_pixels(unsigned char *out, size_t len);
 void screen_show(const char *where);
 void screen_face(const char *where);
+int screen_seal(void);
+int screen_read(const char *run, const char *arg, char *out, size_t size);
 int screen_run(const char *run, const char *arg, const char *input);
 
 #endif

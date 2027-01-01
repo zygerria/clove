@@ -18,8 +18,9 @@ void ui_state(const char *chat, unsigned long number, const char *state);
 void ui_key(const char *chat, const char *state, int classic, const char *print);
 void ui_note(const char *chat, const char *text);
 void ui_group(const char *chat, int open);
-void ui_call(const char *chat, const char *what, int direct, long seconds, int mic,
+void ui_call(const char *chat, const char *what, int direct, long seconds, int mic, int voice,
     int you, int them, int lost);
+void ui_share(const char *chat, const char *state, const char *what, const char *hear, const int *numbers);
 void ui_sound(const char *kind, const char *name, const char *about);
 void ui_timer(const char *chat, const char *who, unsigned long seconds);
 void ui_react(const char *chat, const char *who, int mine, const char *id,

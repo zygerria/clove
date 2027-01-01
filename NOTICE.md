@@ -1,6 +1,6 @@
 # licenses and credits
 
-every outside thing this project uses, and what its license asks of us. add to it in the same change that adds the thing. last checked 2026-12-26. this is our own reading, not legal advice.
+every outside thing this project uses, and what its license asks of us. add to it in the same change that adds the thing. last checked 2026-12-31. this is our own reading, not legal advice.
 
 ## our own code
 
@@ -8,7 +8,7 @@ the short version is in `LICENSE`.
 
 | what | license | why |
 |---|---|---|
-| `core/net.c`, `core/call.c`, `core/call.h`, `core/file.c`, `core/file.h`, `core/xmpp.c`, `core/store.c`, `core/main.c`, `core/classic.c`, `core/classic.h`, `core/screen.c`, `core/screen.h`, `core/photo.c`, `core/photo.h`, `core/picture.c`, `core/picture.h`, `core/text.c`, `core/text.h`, `screen/`, `install.sh` | gpl-3.0-or-later | our choice |
+| `core/net.c`, `core/call.c`, `core/call.h`, `core/share.c`, `core/share.h`, `core/sound.c`, `core/sound.h`, `core/file.c`, `core/file.h`, `core/xmpp.c`, `core/store.c`, `core/main.c`, `core/classic.c`, `core/classic.h`, `core/screen.c`, `core/screen.h`, `core/photo.c`, `core/photo.h`, `core/picture.c`, `core/picture.h`, `core/text.c`, `core/text.h`, `screen/`, `install.sh` | gpl-3.0-or-later | our choice |
 | `core/omemo.c`, `core/omemo.h` | agpl-3.0-only | written by closely following resonchat's go code, see below |
 | the finished program | agpl-3.0-only in practice | it has agpl-3.0-only code built in. gpl version 3 section 13 allows mixing the two |
 
@@ -49,7 +49,9 @@ encryption library source: <https://github.com/resonchat-org/pq-omemo-2>, commit
 | opus | 1.5.2 | bsd-3-clause | 2001-2023 xiph.org, skype limited, octasic, jean-marc valin and contributors |
 | libpulse, libpulse-simple | 17.0 | lgpl-2.1-or-later | the pulseaudio contributors. link to it, never build it in |
 | ueberzugpp, started as its own program to draw pictures over the terminal, optional | 2.9.11 | gpl-3.0-or-later | 2023 justkidding and contributors |
-| ffmpeg, started as its own program to play music, optional | whatever is installed | lgpl-2.1-or-later or gpl-2.0-or-later, depends on how it was built | the ffmpeg developers |
+| ffmpeg, started as its own program to play music, and to record, shrink and open a shared screen, optional | whatever is installed | lgpl-2.1-or-later or gpl-2.0-or-later, depends on how it was built | the ffmpeg developers |
+| mpv, started as its own program, shows the screen somebody shares, optional | whatever is installed | gpl-2.0-or-later or lgpl-2.1-or-later, depends on how it was built | the mpv developers |
+| xprop, started as its own program, lists the windows you can show, optional | whatever is installed | mit | the x.org foundation and others |
 | notify-send from libnotify, started as its own program for popups, optional | whatever is installed | lgpl-2.1-or-later | the libnotify developers |
 | paplay, part of pulseaudio, the same, optional | whatever is installed | lgpl-2.1-or-later | the pulseaudio contributors |
 
@@ -78,6 +80,12 @@ if we ever ship these inside a download, their license texts have to go with it.
 | toxic, `audio_call.c`, `help.c` | gpl-3.0 | choosing the sound devices and turning off the microphone in a terminal |
 | concord 2.2.2, its readme, <https://docs.rs/crate/concord> | gpl-3.0-only | a menu that shows what you can do, keys for the microphone and leaving a call |
 | nchat, endcord, iamb, gurk, weechat, omtalk, their readmes | see each project | which features and settings a chat screen should have: reactions, pictures as coloured blocks, own keys, two chats side by side |
+| kage, `call/`, <https://github.com/jim-ww/kage> | gpl-3.0-only | recording a screen with a program of its own and showing it in mpv |
+| why2, <https://github.com/ENGO150/WHY2> | gpl-3.0 | leaving out a picture before it is made smaller when the connection is full |
+| limoni-voice, <https://github.com/thebanri/limoni-voice> | agpl-3.0 | recording one window with ffmpeg on x11, asking again for lost pieces |
+| bbr, <https://datatracker.ietf.org/doc/draft-ietf-ccwg-bbr/> | ietf draft, no code used | deciding from the speed that arrives and the shortest way how much may be on its way, instead of slowing down for every lost packet |
+| webrtc, `libvpx_vp8_encoder.cc`, <https://webrtc.googlesource.com/src> | bsd-3-clause | a limit for the size of the first picture |
+| uncord, <https://github.com/owainxyz/uncord>, stoat-tui, <https://github.com/Rutytoi220/stoat-tui> | mit | read for comparison, how they share a screen |
 | omtalk, its screenshot, <https://github.com/gAlleb/omtalk> | gpl-3.0 | how the screen is laid out, and its colours |
 | simplex chat, its app store page and release notes | agpl-3.0 | the ideas of a second passphrase that deletes everything, and of a timer for new chats. no code was read |
 | ejabberd, `mod_block_strangers.erl`, `mod_roster.erl`, `ejabberd_captcha.erl`, `mod_register.erl` | gpl-2.0-or-later | read to find when a server throws away messages from people who are not contacts, and how it asks for a captcha |
@@ -93,13 +101,13 @@ if we ever ship these inside a download, their license texts have to go with it.
 | what | author |
 |---|---|
 | proto-xep omemo-pqxdh 0.0.16, from <https://codeberg.org/monocles/monocles_chat> | arne-brün vogelsang |
-| xeps 0030, 0045, 0054, 0060, 0066, 0077, 0084, 0147, 0158, 0163, 0172, 0184, 0191, 0198, 0199, 0203, 0221, 0231, 0249, 0280, 0308, 0313, 0333, 0334, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
+| xeps 0030, 0045, 0054, 0060, 0066, 0077, 0084, 0115, 0147, 0158, 0163, 0172, 0184, 0191, 0198, 0199, 0203, 0221, 0231, 0249, 0280, 0308, 0313, 0333, 0334, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0440, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
 | concord, <https://github.com/chojs23/concord>: a face next to each message and few frames. no code was used | chojs23 |
 | kitty's graphics protocol, <https://sw.kovidgoyal.net/kitty/graphics-protocol/> | kovid goyal |
 | sixel graphics, from the vt330/vt340 programmer reference | digital equipment corporation |
 | exif 2.3 (only which way up a photo goes), jpeg, png, webp container | cipa and jeita, itu, w3c, google |
 | tor's socks extensions: a name and password of its own for each way through tor | the tor project |
-| rfcs 1928, 1929, 2782, 5122, 5389, 5802, 6120, 6121, 7301, 7677 | ietf |
+| rfcs 1928, 1929, 2782, 5122, 5389, 5802, 5929, 6120, 6121, 7301, 7677, 9266 | ietf |
 | padmé padding, as described in the monocles spec | its authors, see the spec |
 
 don't copy from kage or axc (gpl-3.0-only) into the gpl-3.0-or-later files.

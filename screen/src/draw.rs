@@ -705,7 +705,7 @@ fn wave(levels: &std::collections::VecDeque<u8>, width: usize, color: Color) -> 
     })
 }
 
-fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
+fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, panel: bool) {
     let Some(c) = app.call.as_ref().filter(|_| area.height > 2) else { return };
     let t = &look(app);
     let block = frame(t, "call".into(), true);
@@ -725,6 +725,38 @@ fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
         all.push((if c.mic { "ctrl+t microphone off" } else { "ctrl+t microphone on" }, "/mic", Style::new().bg(t.mark).fg(t.accent).bold()));
     }
     let mut out = std::mem::take(&mut app.buttons);
+    let soft = Style::new().bg(t.mark).fg(t.accent).bold();
+    let (text, line, look) = match app.share.as_str() {
+        "" => ("show your screen", "/screen", soft),
+        "offered" => ("look at their screen", "/watch", fill(t.accent)),
+        "opening" => ("opening their screen, stop", "/watch", soft),
+        "looking" => ("close their screen", "/watch", soft),
+        "showing" => ("they see your screen, stop", "/screen", fill(t.warn)),
+        _ => ("asking them to look, stop", "/screen", soft),
+    };
+    let text = match app.share.as_str() {
+        _ if area.width as usize > text.width() + 12 => text,
+        "" => "screen",
+        "offered" => "look",
+        _ => "stop screen",
+    };
+    let wide = text.width() as u16 + 2;
+    let (keys, airy) = (matches!(inside.height, 3 | 5), inside.height > 4);
+    let gap = 1 + airy as u16;
+    let room = all.iter().map(|b| b.0.width() + 5).sum::<usize>() + text.width() + 5 + if keys { 75 } else { 0 };
+    let mut edge = area.right().saturating_sub(2);
+    if !panel && c.what == "talking" && inside.height > 2 && inside.width as usize > room {
+        all.push((text, line, look));
+    } else if !panel && c.what == "talking" && area.width > wide + 8 {
+        edge -= wide;
+        button(f, &mut out, look, &mut Rect { x: edge, y: area.y, width: wide, height: 1 }, text, line);
+        edge -= 1;
+    }
+    let (voice, tint) = if c.voice { ("mute them", soft) } else { ("unmute them", fill(t.warn)) };
+    let wide = voice.width() as u16 + if inside.height == 5 { 4 } else { 2 };
+    if c.what == "talking" && inside.height == 1 && edge > area.x + wide + 7 {
+        button(f, &mut out, tint, &mut Rect { x: edge - wide, y: area.y, width: wide, height: 1 }, voice, "/voice");
+    }
     let name = cut(app.name(&c.who), 24);
     let mut first = vec![Span::from(format!(" {name}  ")).fg(t.accent).bold(), state];
     if c.what == "talking" && (inside.height > 1 || c.lost > 9) {
@@ -735,17 +767,20 @@ fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
         });
     }
     let first = Line::from(first);
-    if inside.height == 3 {
+    if keys {
+        let y = inside.y + airy as u16;
         for (text, line, look) in all {
             let wide = text.width() as u16 + 4;
-            pill(f, &mut out, look, Rect { x: inside.right().saturating_sub(wide), width: wide, ..inside }.intersection(inside), text, line);
-            inside.width = inside.width.saturating_sub(wide + 1);
+            pill(f, &mut out, look, Rect { x: inside.right().saturating_sub(wide), y, width: wide, height: 3 }.intersection(inside), text, line);
+            inside.width = inside.width.saturating_sub(wide + gap);
         }
     } else {
         let used = if inside.height == 1 { first.width() as u16 + 2 } else { 1 }.min(inside.width);
         let mut left = Rect { x: inside.x + used, y: inside.bottom() - 1, width: inside.width - used, height: 1 };
         for (text, line, look) in all {
             button(f, &mut out, look, &mut left, text, line);
+            left.x += (gap - 1).min(left.width);
+            left.width = left.width.saturating_sub(gap - 1);
         }
     }
     app.buttons = out;
@@ -754,8 +789,9 @@ fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
     if inside.height == 1 {
         return;
     }
-    let second = if c.what == "talking" {
-        let half = (inside.width as usize / 2).saturating_sub(3);
+    let talking = c.what == "talking";
+    let second = if talking {
+        let half = (inside.width.saturating_sub(MUTE) as usize / 2).saturating_sub(3);
         let them = cut(&name, half / 2);
         let room = |label: &str| half.saturating_sub(label.width() + 2).min(WAVE);
         let mut mine = wave(&c.you, room("you"), t.accent);
@@ -763,15 +799,107 @@ fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
             mine = ["", "microphone off"].map(|s| vec![format!("{:1$}", s, room("you")).fg(t.warn)]);
         }
         let labels = [["", ""], ["you", &them]].map(|l| [format!(" {:3} ", l[0]), format!("   {:1$} ", l[1], them.width())]);
-        let theirs = wave(&c.them, room(&them), if t.text == Color::Reset { t.dim } else { t.text });
+        let theirs = wave(&c.them, room(&them), if !c.voice || t.text == Color::Reset { t.dim } else { t.text });
         let row = |((l, a), b): ((&[String; 2], &Vec<Span<'static>>), &Vec<Span<'static>>)| {
             Line::from([vec![l[0].clone().fg(t.dim)], a.clone(), vec![l[1].clone().fg(t.dim)], b.clone()].concat())
         };
-        labels.iter().zip(&mine).zip(&theirs).map(row).collect()
+        labels.iter().zip(&mine).zip(&theirs).map(row).collect::<Vec<Line>>()
     } else {
         vec![Line::from(format!(" {about}")).fg(t.dim)]
     };
-    f.render_widget(Paragraph::new(second), Rect { y: inside.y + 1, height: 2, ..inside });
+    let used = second.iter().map(Line::width).max().unwrap_or(0) as u16 + 3;
+    let y = inside.y + 1 + airy as u16;
+    f.render_widget(Paragraph::new(second), Rect { y, height: 2, ..inside });
+    if !talking || used + wide > inside.width {
+        return;
+    }
+    let spot = Rect { x: inside.x + used, y: y + 1, width: wide, height: 1 };
+    if inside.height == 5 {
+        pill(f, &mut app.buttons, tint, Rect { y: y - 1, height: 3, ..spot }, voice, "/voice");
+    } else {
+        button(f, &mut app.buttons, tint, &mut spot.clone(), voice, "/voice");
+    }
+}
+
+fn streaming<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
+    if area.height < 3 {
+        return;
+    }
+    let t = &look(app);
+    let s = &app.stream;
+    let mine = app.share == "showing";
+    let block = frame(t, if mine { "your screen" } else { "their screen" }.into(), true);
+    let inside = block.inner(area);
+    wipe(f, t, area);
+    f.render_widget(block, area);
+    let mut out = std::mem::take(&mut app.buttons);
+    let soft = Style::new().bg(t.mark).fg(t.accent).bold();
+    let row = |y: u16| Rect { x: inside.x + 1, y: inside.y + y, width: inside.width.saturating_sub(2), height: 1 }.intersection(inside);
+    let (text, line) = if mine { ("stop", "/screen") } else { ("close", "/watch") };
+    let end = text.width() as u16 + 2;
+    let mut first = row(0);
+    let right = Rect { x: first.right().saturating_sub(end), width: end.min(first.width), ..first };
+    button(f, &mut out, if mine { fill(t.warn) } else { soft }, &mut right.clone(), text, line);
+    first.width = first.width.saturating_sub(end + 1);
+    let speed = match s.much {
+        0..=999 => format!("{} kbit/s", s.much),
+        n => format!("{}.{} mbit/s", n / 1000, n % 1000 / 100),
+    };
+    let whole = if mine { s.what.as_str() } else { app.name(app.call.as_ref().map_or("", |c| &c.who)) };
+    let least = whole.width().min(12) + 3;
+    let mut numbers = if s.high == 0 { "just started".into() } else { format!("{}p   {} a second", s.high, s.rate) };
+    if s.high > 0 && numbers.width() + speed.width() + 3 + least <= first.width as usize {
+        numbers = format!("{numbers}   {speed}");
+    }
+    let about = cut(whole, (first.width as usize).saturating_sub(numbers.width() + 3).min(40)).to_string();
+    let head = vec![Span::from(about).fg(t.accent).bold(), "   ".into(), Span::from(numbers).fg(t.dim)];
+    f.render_widget(Paragraph::new(Line::from(head)), first);
+    let label = |f: &mut Frame, area: &mut Rect, text: &str, look: Style| {
+        let wide = (text.width() as u16).min(area.width);
+        f.render_widget(Paragraph::new(text.to_string()).style(look), Rect { width: wide, ..*area });
+        area.x += wide;
+        area.width -= wide;
+    };
+    let dim = Style::new().fg(t.dim);
+    let wide = inside.width >= 78;
+    let gap = 1 + (inside.height > 2 + !wide as u16) as u16;
+    let mut left = row(gap);
+    label(f, &mut left, "picture  ", dim);
+    for (i, (name, _)) in QUALITY.iter().enumerate() {
+        button(f, &mut out, if i == s.kind { fill(t.accent) } else { soft }, &mut left, name, &format!("/stream {name}"));
+    }
+    if wide {
+        label(f, &mut left, "    ", dim);
+    } else {
+        left = row(2 * gap);
+    }
+    label(f, &mut left, "sound  ", dim);
+    match (s.sound, mine) {
+        (0, _) => label(f, &mut left, "none", dim),
+        (on, true) => {
+            button(f, &mut out, if on == 1 { fill(t.accent) } else { soft }, &mut left, if on == 1 { "on" } else { "off" }, "/stream mute");
+            let text = cut(&s.hear, left.width as usize).to_string();
+            label(f, &mut left, &text, dim);
+        }
+        (on, false) => {
+            button(f, &mut out, soft, &mut left, "-", "/stream quieter");
+            let long = BAR.min((left.width as usize).saturating_sub(18));
+            let at = (s.loud * long).div_ceil(100).max(1) - 1;
+            for i in 0..long {
+                let spot = Rect { x: left.x + i as u16, width: 1, ..left };
+                let color = if on == 1 && i <= at { t.accent } else { t.dim };
+                let sign = if i == at { Span::from(" ").bg(color) } else { Span::from("─").fg(color) };
+                f.render_widget(Paragraph::new(sign), spot);
+                out.push((spot, format!("/stream {}", (i + 1) * 100 / long)));
+            }
+            left.x += long as u16 + 1;
+            left.width = left.width.saturating_sub(long as u16 + 1);
+            button(f, &mut out, soft, &mut left, "+", "/stream louder");
+            label(f, &mut left, &format!("{:<5}", format!("{}%", s.loud)), dim);
+            button(f, &mut out, if on == 1 { soft } else { fill(t.warn) }, &mut left, if on == 1 { "mute" } else { "muted" }, "/stream mute");
+        }
+    }
+    app.buttons = out;
 }
 
 fn middle(area: Rect, width: u16, height: u16) -> Rect {
@@ -929,6 +1057,9 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
             _ => "not verified, /verify".fg(t.warn),
         };
         let mut state = vec![what];
+        if !c.group && app.listed.get(&c.name) == Some(&false) {
+            state.push(", didn't accept you yet".fg(t.dim));
+        }
         if c.muted {
             state.push(", muted".fg(t.dim));
         }
@@ -1351,13 +1482,19 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
     let high = rows.len().min(6) as u16 + 2;
     let bar = match app.call {
         Some(_) if !app.ringing() => match right.height >= 24 {
-            true if right.width >= 90 => 5,
-            true => 6,
+            true => 5 + (right.width < 90) as u16 + 2 * (right.height >= ROOMY) as u16,
             false => 3,
         },
         _ => 0,
     };
-    let [calls, talks, input] = Layout::vertical([Constraint::Length(bar), Constraint::Min(0), Constraint::Length(high)]).areas(right);
+    let shown = match app.streaming() && right.width >= 44 {
+        true if right.height >= 20 => match right.width >= 80 {
+            true => 4 + (right.height >= ROOMY) as u16,
+            false => 5 + 2 * (right.height >= ROOMY) as u16,
+        },
+        _ => 0,
+    };
+    let [calls, stream, talks, input] = Layout::vertical([Constraint::Length(bar), Constraint::Length(shown), Constraint::Min(0), Constraint::Length(high)]).areas(right);
     app.rows = (Rect::ZERO, 0, 1);
     app.buttons.clear();
     app.faces.clear();
@@ -1383,7 +1520,8 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
     if app.page.is_some() || app.keys.is_some() {
         app.buttons.clear();
     }
-    calling(f, app, calls);
+    calling(f, app, calls, shown > 0);
+    streaming(f, app, stream);
     menu(f, app, talks);
     if app.page.is_some() || app.keys.is_some() || app.view.is_some() {
         app.faces.retain(|a| !a.0.intersects(talks));

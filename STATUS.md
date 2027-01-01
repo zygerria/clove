@@ -39,14 +39,21 @@ everything it does, and what you should know before you rely on it. how to insta
 - if a server asks for a captcha, clove draws it when you sign up, sharp if ueberzugpp is installed
 - some servers only take the password itself (sasl plain). clove says so and asks when you add the account, and needs a valid certificate. an account that was added without that never sends it, even if the server asks for it later
 - a friend who adds you from another app shows up in `/requests`
+- `/contacts` is the contact list your server keeps, with who didn't accept you yet
+- the login is tied to the encrypted connection where the server can do that, so nobody in between can take it over
 - `/create hikers` makes a group without knowing the name of the group server, `/join` works the same
 - when a server refuses a message or a friend request, clove shows the reason it gave. accounts on i2p and on normal servers usually can't reach each other, clove says so instead of trying forever
 
 **calls**
 - over i2p, or direct. a direct call sounds better but shows both ip addresses, so both sides have to say yes first
 - a call shows who it is and if it is over i2p or direct, with buttons to accept or decline. `ctrl+y` accepts, `ctrl+x` declines or hangs up, `ctrl+t` turns your microphone off
+- a button next to their voice mutes it, or `/voice`. only you don't hear them then, they aren't told, and you still see when they talk
 - shows the time, how loud each side is and how much sound was lost
 - microphone and speakers can be chosen in `/settings`
+- show your screen in a call, over i2p or direct: the button at the top of the call, or `/screen`. clove asks on a page of its own what they should see: all of it, a part you draw with the mouse, or one window. then what they should hear: nothing, one program, or everything but the call. nothing is sent before they agree, and only a part you draw is recorded before that, to draw it. `/screen` again, locking or hanging up stops it
+- `/watch` opens the screen they show you in a window, it needs mpv and ffmpeg. it is a normal window: `f` or a double click is fullscreen, it can have any size and go to any workspace. what they send is opened by a program without network that can't write files, mpv only gets finished pictures
+- while a screen is shown, both sides have a panel for it, with how sharp and how fast it is right now. both can choose the picture: `smooth` is 720p and up to 30 a second, `sharp` up to 1080p and 10 a second, for reading, `light` 360p and 15 a second. the one who watches sets how loud it is or mutes it, the one who shows can turn the sound off, then it isn't recorded either. `/stream` does the same from the keyboard
+- direct it stays close to 30 a second down to 1 mbit upload: if the connection is slow, clove makes the picture less sharp first and only then leaves some out, and it connects again by itself. over i2p it tries the same, but how much gets through changes all the time: in our tests 20 to 28 a second, mostly half a second to a second late, sometimes 4, with pauses of up to 4 seconds
 
 **the screen**
 - menus on `ctrl+o` and on a right click, most things can be clicked
@@ -86,6 +93,7 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - reactions and file names with another app
 - a picture somebody else set in converse or another app, outside of the tests
 - copying on wayland
+- showing a real screen to somebody else. mpv was tried with made-up pictures, everything around it with made-up screens and connections
 - sharp pictures in a real kitty, ghostty, foot, wezterm, konsole or contour, only decoded with another program
 - deleting a message in monocles from here, or the other way round
 
@@ -137,9 +145,14 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - short links, like the ones from tiktok, can say who shared them in the address itself. clove can't see that. letters that only look alike, like a cyrillic a, stay too.
 - the timer for new chats only works for their messages once they verified you too.
 - nothing in a terminal can stop or notice a screenshot, not here and not on the other side. `hide when away` only helps while you are in another window.
+- showing your screen only works on x11, not on wayland. who watches with speakers sends the sound back with their microphone, clove can't take it out again. headphones help.
+- they can take pictures of what you show, and nothing clove shows is hidden from it. with one window they also see what lies on top of it.
+- somebody who watches the connection can't see your screen, but can see how much is sent, so they can tell when something moves on it.
+- if a server says it can tie the login to the connection, but not how, clove logs in without that. it would lock out old servers otherwise.
 - locking keeps people away from the keyboard. it doesn't help against programs that already run as you. a call goes on while it is locked, with your microphone on.
 
 ## could come next
 
 - typing notices, they show when you are active
 - several accounts online in one window
+- showing your screen on wayland

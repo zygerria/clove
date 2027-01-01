@@ -1,4 +1,4 @@
-use crate::config::{ACCENTS, ASKED, CALM, FOUND, HUGE, KEEP, LONG, SLOTS, SMALL, THEMES, WAVE};
+use crate::config::{ACCENTS, ASKED, CALM, FOUND, HUGE, KEEP, LONG, QUALITY, SLOTS, SMALL, THEMES, WAVE};
 use crate::emoji::EMOJI;
 use crate::picture::Way;
 use crate::{draw, picture, words};
@@ -6,7 +6,7 @@ use ratatui_crossterm::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModif
 use image::RgbImage;
 use ratatui_core::layout::{Position, Rect};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::ops::Range;
@@ -19,6 +19,7 @@ const WAITS: &str = "waits until you verify them";
 
 pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("/open", 0, "name@server: start or show a chat. the link of a friend works too"),
+    ("/contacts", 0, "the contact list on your server, also who was added with another app"),
     ("/verify", 2, "see their devices, compare one and trust it"),
     ("/unverify", 2, "fingerprint: stop trusting a device"),
     ("/older", 2, "use the older omemo for somebody who lost their post-quantum keys, or off"),
@@ -44,6 +45,10 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("/yes", 0, "agree to a direct call"),
     ("/hangup", 0, "end a call or decline it"),
     ("/mic", 0, "turn your microphone off or on in a call"),
+    ("/voice", 0, "their voice in a call off or on, only for you. they aren't told"),
+    ("/screen", 0, "show your screen in a call, it asks first what they should see. again stops it"),
+    ("/watch", 0, "look at the screen they show you, needs mpv. again closes it"),
+    ("/stream", 0, "a shown screen: smooth, sharp or light, mute, louder, quieter, or 0 to 100"),
     ("/create", 0, "make a private group, like /create hikers"),
     ("/join", 0, "join a group, by its name or group@server. a public one says what you risk first"),
     ("/public", 2, "name: join this public group with that name, nothing in it is encrypted"),
@@ -118,6 +123,8 @@ const WORDS: &[(&str, &str)] = &[
     ("/add", "/open"),
     ("/chat", "/open"),
     ("/msg", "/open"),
+    ("/friends", "/contacts"),
+    ("/roster", "/contacts"),
     ("/devices", "/verify"),
     ("/trust", "/verify"),
     ("/unencrypted", "/plain"),
@@ -259,6 +266,7 @@ pub struct Call {
     pub direct: bool,
     pub seconds: u64,
     pub mic: bool,
+    pub voice: bool,
     pub lost: u8,
     pub you: VecDeque<u8>,
     pub them: VecDeque<u8>,
@@ -332,6 +340,18 @@ pub fn blank(c: char) -> bool {
 
 type Drawn = ((u16, u16), usize, Vec<(String, Rect)>);
 
+#[derive(Default)]
+pub struct Stream {
+    pub what: String,
+    pub hear: String,
+    pub kind: usize,
+    pub high: usize,
+    pub rate: usize,
+    pub much: usize,
+    pub sound: usize,
+    pub loud: usize,
+}
+
 pub struct App<W: Write = UnixStream> {
     pub out: W,
     pub me: String,
@@ -358,6 +378,8 @@ pub struct App<W: Write = UnixStream> {
     pub seen: (Rect, Vec<(usize, Range<usize>)>),
     pub hold: Option<[(usize, usize, usize); 2]>,
     pub call: Option<Call>,
+    pub share: String,
+    pub stream: Stream,
     pub sheet: Option<Sheet>,
     pub known: HashSet<String>,
     sounds: Vec<[String; 3]>,
@@ -385,6 +407,7 @@ pub struct App<W: Write = UnixStream> {
     pub page: Option<Page>,
     pub bell: bool,
     pub locked: bool,
+    filming: bool,
     second: bool,
     pub edit: Option<(String, Vec<char>)>,
     pub answer: Option<(String, String, String)>,
@@ -392,6 +415,7 @@ pub struct App<W: Write = UnixStream> {
     next: (String, String, String, u64),
     pub timers: HashMap<String, String>,
     pub bare: HashMap<String, char>,
+    pub listed: BTreeMap<String, bool>,
     set: HashMap<String, String>,
     called: HashMap<String, String>,
     met: HashMap<String, String>,
@@ -503,6 +527,8 @@ impl<W: Write> App<W> {
             seen: (Rect::ZERO, Vec::new()),
             hold: None,
             call: None,
+            share: String::new(),
+            stream: Stream::default(),
             sheet: None,
             known: HashSet::new(),
             sounds: Vec::new(),
@@ -530,6 +556,7 @@ impl<W: Write> App<W> {
             page: None,
             bell: false,
             locked: false,
+            filming: false,
             second: false,
             edit: None,
             answer: None,
@@ -537,6 +564,7 @@ impl<W: Write> App<W> {
             next: Default::default(),
             timers: HashMap::new(),
             bare: HashMap::new(),
+            listed: BTreeMap::new(),
             set: HashMap::new(),
             called: HashMap::new(),
             met: HashMap::new(),
@@ -616,8 +644,8 @@ impl<W: Write> App<W> {
         self.focus = true;
         self.hold = None;
         self.again();
-        let second = std::mem::take(&mut self.second);
-        self.tell(if second { "/second" } else { "/lock" });
+        let (second, filming) = (std::mem::take(&mut self.second), std::mem::take(&mut self.filming));
+        self.tell(if second { "/second" } else if filming { "/screen ask" } else { "/lock" });
     }
 
     fn change(&mut self, key: &str, value: &str) {
@@ -1068,14 +1096,15 @@ impl<W: Write> App<W> {
                 }
                 self.waits(who);
             }
-            ["v", who, what, direct, seconds, mic, you, them, lost] => {
+            ["v", who, what, direct, seconds, mic, voice, you, them, lost] => {
                 let old = self.call.take();
                 if what.is_empty() {
                     return;
                 }
                 let new = old.as_ref().is_none_or(|c| c.what != what);
                 let mut call = old.filter(|c| c.who == who).unwrap_or_default();
-                (call.who, call.what, call.direct, call.mic) = (who.into(), what.into(), direct == "1", mic == "1");
+                (call.who, call.what, call.direct) = (who.into(), what.into(), direct == "1");
+                (call.mic, call.voice) = (mic == "1", voice == "1");
                 (call.seconds, call.lost) = (seconds.parse().unwrap_or(0), lost.parse().unwrap_or(0));
                 for (wave, now) in [(&mut call.you, you), (&mut call.them, them)] {
                     wave.push_back(now.parse().unwrap_or(0).min(7));
@@ -1088,6 +1117,16 @@ impl<W: Write> App<W> {
                     self.open(who, false);
                     self.ring(true);
                     self.rung = Some(Instant::now());
+                }
+            }
+            ["$", who, state, what, hear, kind, high, rate, much, sound, loud] => {
+                let new = self.share != state;
+                self.share = state.into();
+                let [kind, high, rate, much, sound, loud] = [kind, high, rate, much, sound, loud].map(|n| n.parse().unwrap_or(0));
+                self.stream = Stream { what: what.into(), hear: hear.into(), kind, high, rate, much, sound, loud: loud.min(100) };
+                if new && state == "offered" {
+                    self.open(who, false);
+                    self.ring(true);
                 }
             }
             ["y", kind, name, about] => {
@@ -1155,6 +1194,13 @@ impl<W: Write> App<W> {
                 match state {
                     "0" => self.bare.remove(who),
                     _ => self.bare.insert(who.into(), state.chars().next().unwrap_or('1')),
+                };
+            }
+            ["~"] => self.listed.clear(),
+            ["~", who, state] => {
+                match state {
+                    "0" => self.listed.remove(who),
+                    _ => self.listed.insert(who.into(), state == "2"),
                 };
             }
             ["j", chat, time] => {
@@ -1648,6 +1694,8 @@ impl<W: Write> App<W> {
             "/unsend" => self.unsend(),
             "/lock" => self.locked = true,
             "/second" => (self.locked, self.second) = (true, true),
+            "/screen" if self.share.is_empty() && self.call.as_ref().is_some_and(|c| c.what == "talking") => (self.locked, self.filming) = (true, true),
+            "/screen" => self.tell("/screen"),
             "/view" => self.offer(None),
             "/get" if rest.is_empty() => match self.wanted(|l| l.link > 0).map(|l| l.link) {
                 Some(n) => self.tell(&format!("/get {n}")),
@@ -1763,6 +1811,12 @@ impl<W: Write> App<W> {
                     });
                 }
             }
+            "/contacts" if self.listed.is_empty() => self.say("nobody is in the contact list on your server"),
+            "/contacts" => {
+                let about = |ok: bool| if ok { "" } else { "didn't accept you yet" };
+                let list = self.listed.iter().map(|(who, ok)| item(who.clone(), about(*ok), format!("/open {who}"))).collect();
+                self.sheet = Some(Sheet { title: "contacts on your server".into(), list, ..Default::default() });
+            }
             "/open" => self.say("use: /open name@server, or a link that starts with xmpp:"),
             _ => {
                 let given = rest.split(' ').filter(|w| !w.is_empty()).count();
@@ -1787,13 +1841,40 @@ impl<W: Write> App<W> {
         }
     }
 
+    pub fn streaming(&self) -> bool {
+        matches!(self.share.as_str(), "showing" | "looking") && self.call.as_ref().is_some_and(|c| c.what == "talking")
+    }
+
     fn ways(&self) -> Vec<Item> {
         match &self.call {
             Some(c) if c.what == "ringing" => vec![item("accept", "ctrl+y", "/answer"), item("decline", "ctrl+x", "/hangup")],
-            Some(c) => vec![
-                item(if c.mic { "microphone off" } else { "microphone on" }, "ctrl+t", "/mic"),
-                item("hang up", "ctrl+x", "/hangup"),
-            ],
+            Some(c) => {
+                let mut list = vec![
+                    item(if c.mic { "microphone off" } else { "microphone on" }, "ctrl+t", "/mic"),
+                    match self.share.as_str() {
+                        "" => item("show your screen", "asks what they should see", "/screen"),
+                        "offered" => item("look at their screen", "opens in mpv", "/watch"),
+                        "looking" | "opening" => item("close their screen", "", "/watch"),
+                        _ => item("stop showing your screen", "", "/screen"),
+                    },
+                ];
+                if c.what == "talking" {
+                    list.insert(1, item(if c.voice { "mute their voice" } else { "hear their voice" }, "only for you, they aren't told", "/voice"));
+                }
+                if self.streaming() {
+                    let s = &self.stream;
+                    list.extend(QUALITY.iter().enumerate().filter(|(i, _)| *i != s.kind).map(|(_, q)| item(format!("{} picture", q.0), q.1, format!("/stream {}", q.0))));
+                    if s.sound > 0 {
+                        list.push(item(if s.sound == 1 { "sound of the screen off" } else { "sound of the screen on" }, "", "/stream mute"));
+                    }
+                    if s.sound > 0 && self.share == "looking" {
+                        list.push(item("louder", format!("{}% now", s.loud), "/stream louder"));
+                        list.push(item("quieter", "", "/stream quieter"));
+                    }
+                }
+                list.push(item("hang up", "ctrl+x", "/hangup"));
+                list
+            }
             None => vec![
                 item("call over i2p", "hides your ip address, more delay", "/call i2p"),
                 item("call directly", "less delay, but calls will reveal ip", "/call direct"),
@@ -1807,6 +1888,9 @@ impl<W: Write> App<W> {
         let mut add = |name: &'static str, about: &'static str, line: &str| list.push(item(name, about, line));
         if self.at == 0 {
             add("start a chat", "with name@server", "/open ");
+            if !self.listed.is_empty() {
+                add("contacts", "the list on your server", "/contacts");
+            }
             add("join a group", "its name, or group@server", "/join ");
             add("make a group", "with a name, like hikers", "/create ");
             if !self.asking.is_empty() {

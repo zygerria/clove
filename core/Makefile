@@ -6,8 +6,8 @@ LDLIBS = -lssl -lcrypto -lexpat -lresolv -lm
 SOUND = -lpulse-simple -lpulse -lopus -lpthread
 CLASSIC = classic0.o classic2.o picomemo/omemo0.o picomemo/omemo2.o \
 	picomemo/hacl.o picomemo/openssl.o
-OBJ = main.o screen.o picture.o call.o file.o photo.o text.o omemo.o xmpp.o store.o net.o $(CLASSIC)
-HDR = screen.h picture.h call.h file.h photo.h text.h omemo.h classic.h xmpp.h store.h net.h config.h
+OBJ = main.o screen.o picture.o call.o share.o sound.o file.o photo.o text.o omemo.o xmpp.o store.o net.o $(CLASSIC)
+HDR = screen.h picture.h call.h share.h sound.h file.h photo.h text.h omemo.h classic.h xmpp.h store.h net.h config.h
 
 clove: $(OBJ) $(PQ)
 	$(CC) $(LDFLAGS) -Wl,--gc-sections -o $@ $(OBJ) $(PQ) $(LDLIBS) $(SOUND)
@@ -18,8 +18,8 @@ clove-screen: ../screen/Cargo.toml ../screen/Cargo.lock ../screen/src/*.rs
 
 $(OBJ): $(HDR)
 
-call.o: call.c
-	$(CC) $(CFLAGS) $(shell pkg-config --cflags opus) -c -o $@ call.c
+call.o share.o: %.o: %.c
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags opus) -c -o $@ $<
 
 classic0.o classic2.o: classic.c
 	$(CC) $(CFLAGS) -DVERSION=$(@:classic%.o=%) -c -o $@ classic.c

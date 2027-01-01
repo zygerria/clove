@@ -1320,7 +1320,7 @@ over(const char *why)
 		show(IDLE);
 	OPENSSL_cleanse(mykey, KEY);
 	OPENSSL_cleanse(theirkey, KEY);
-	*source = 0;
+	*source = *theirs = 0;
 }
 
 int

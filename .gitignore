@@ -5,6 +5,5 @@
 /server/
 /interop/
 /core/test
-/core/test.c
-/core/test.mk
+/core/test.*
 /screen/src/test.rs

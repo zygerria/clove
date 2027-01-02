@@ -392,6 +392,23 @@ net_direct_ready(void)
 }
 
 int
+net_relay(struct sockaddr_in *out, const char *host, const char *port)
+{
+	struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM }, *res;
+	char ip[INET_ADDRSTRLEN], at[32];
+	int ok;
+
+	if (tor || net_i2p(host) || net_onion(host) || !net_valid(host))
+		return fail(-1, "the relay of your server has an address clove can't use") > 0;
+	if (getaddrinfo(host, port, &hints, &res))
+		return fail(-1, "the relay of your server was not found") > 0;
+	ok = inet_ntop(AF_INET, &((struct sockaddr_in *)res->ai_addr)->sin_addr, ip, sizeof ip) &&
+	    snprintf(at, sizeof at, "%s:%s", ip, port) < (int)sizeof at && net_address(out, at);
+	freeaddrinfo(res);
+	return ok || fail(-1, "the relay of your server has no public address") > 0;
+}
+
+int
 net_direct(char *out, size_t size)
 {
 	unsigned char q[20] = { 0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42 }, r[1500], *p;

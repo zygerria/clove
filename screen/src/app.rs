@@ -42,8 +42,8 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("/forward", 0, "send the chosen message or file, or the last one, to another chat"),
     ("/react", 0, "answer a message with an emoji, like /react heart"),
     ("/menu", 0, "what you can do here, same as ctrl+o"),
-    ("/call", 2, "opens the call menu, or say i2p or direct"),
-    ("/answer", 0, "answer a call"),
+    ("/call", 2, "opens the call menu, or say i2p, relay or direct"),
+    ("/answer", 0, "answer a call, /answer direct skips the relay"),
     ("/yes", 0, "agree to a direct call"),
     ("/hangup", 0, "end a call or decline it"),
     ("/mic", 0, "turn your microphone off or on in a call"),
@@ -270,11 +270,31 @@ pub struct Page {
     pub choice: Option<usize>,
 }
 
+#[derive(Default, Clone, Copy, PartialEq)]
+pub enum Route {
+    #[default]
+    I2p,
+    Direct,
+    Relay,
+    Open,
+}
+
+impl Route {
+    pub fn name(self) -> &'static str {
+        match self {
+            Route::I2p => "over i2p",
+            Route::Direct => "directly",
+            Route::Relay => "over your server's relay",
+            Route::Open => "looking for a relay",
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Call {
     pub who: String,
     pub what: String,
-    pub direct: bool,
+    pub route: Route,
     pub seconds: u64,
     pub mic: bool,
     pub voice: bool,
@@ -1249,14 +1269,20 @@ impl<W: Write> App<W> {
                 }
                 self.waits(who);
             }
-            ["v", who, what, direct, seconds, mic, voice, you, them, lost] => {
+            ["v", who, what, way, seconds, mic, voice, you, them, lost] => {
                 let old = self.call.take();
                 if what.is_empty() {
                     return;
                 }
                 let new = old.as_ref().is_none_or(|c| c.what != what);
                 let mut call = old.filter(|c| c.who == who).unwrap_or_default();
-                (call.who, call.what, call.direct) = (who.into(), what.into(), direct == "1");
+                (call.who, call.what) = (who.into(), what.into());
+                call.route = match way {
+                    "1" => Route::Direct,
+                    "2" => Route::Relay,
+                    "3" => Route::Open,
+                    _ => Route::I2p,
+                };
                 (call.mic, call.voice) = (mic == "1", voice == "1");
                 (call.seconds, call.lost) = (seconds.parse().unwrap_or(0), lost.parse().unwrap_or(0));
                 for (wave, now) in [(&mut call.you, you), (&mut call.them, them)] {
@@ -1838,8 +1864,12 @@ impl<W: Write> App<W> {
                     self.sheet = Some(match self.call {
                         Some(_) => Sheet { title, list: self.ways(), ..Default::default() },
                         None => {
-                            let about = "over i2p hides your ip address, with more delay\ndirectly has less delay, but calls will reveal ip".into();
-                            let list = vec![item("over i2p", "", "/call i2p"), item("directly", "", "/call direct")];
+                            let relay = if self.relays() { "a relay hides it from them, your server sees it\n" } else { "" };
+                            let about = format!("over i2p hides your ip address, with more delay\n{relay}directly has less delay, but calls will reveal ip");
+                            let mut list = vec![item("over i2p", "", "/call i2p"), item("directly", "", "/call direct")];
+                            if self.relays() {
+                                list.insert(1, item("over a relay", "", "/call relay"));
+                            }
                             Sheet { title, ask: "how do you want to call?".into(), about, at: 0, list }
                         }
                     });
@@ -2054,11 +2084,19 @@ impl<W: Write> App<W> {
                 list.push(item("hang up", "ctrl+x", "/hangup"));
                 list
             }
-            None => vec![
-                item("call over i2p", "hides your ip address, more delay", "/call i2p"),
-                item("call directly", "less delay, but calls will reveal ip", "/call direct"),
-            ],
+            None => {
+                let mut list = vec![item("call over i2p", "hides your ip address, more delay", "/call i2p")];
+                if self.relays() {
+                    list.push(item("call over a relay", "hides it from them, your server sees it", "/call relay"));
+                }
+                list.push(item("call directly", "least delay, but calls will reveal ip", "/call direct"));
+                list
+            }
         }
+    }
+
+    fn relays(&self) -> bool {
+        !self.me.ends_with(".i2p") && self.option("tor") != "on"
     }
 
     fn actions(&self) -> Sheet {
@@ -2582,7 +2620,7 @@ impl<W: Write> App<W> {
             Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) && self.buttons.iter().any(|b| b.0.contains((m.column, m.row).into())) => {
                 let hit = self.buttons.iter().rfind(|b| b.0.contains((m.column, m.row).into()));
                 let line = hit.map(|b| b.1.clone()).unwrap_or_default();
-                let early = line == "/answer" && self.rung.is_some_and(|t| t.elapsed() < Duration::from_millis(CALM));
+                let early = line.starts_with("/answer") && self.rung.is_some_and(|t| t.elapsed() < Duration::from_millis(CALM));
                 if !line.is_empty() && !early {
                     self.sheet = None;
                     self.theme = self.saved();

@@ -8,7 +8,7 @@ the short version is in `LICENSE`.
 
 | what | license | why |
 |---|---|---|
-| `core/net.c`, `core/call.c`, `core/call.h`, `core/share.c`, `core/share.h`, `core/sound.c`, `core/sound.h`, `core/file.c`, `core/file.h`, `core/xmpp.c`, `core/store.c`, `core/main.c`, `core/classic.c`, `core/classic.h`, `core/screen.c`, `core/screen.h`, `core/photo.c`, `core/photo.h`, `core/picture.c`, `core/picture.h`, `core/text.c`, `core/text.h`, `screen/`, `install.sh` | gpl-3.0-or-later | our choice |
+| `core/net.c`, `core/call.c`, `core/call.h`, `core/jingle.c`, `core/jingle.h`, `core/rtc.c`, `core/rtc.h`, `core/jitter.c`, `core/jitter.h`, `core/srtp.c`, `core/srtp.h`, `core/stun.c`, `core/stun.h`, `core/share.c`, `core/share.h`, `core/sound.c`, `core/sound.h`, `core/file.c`, `core/file.h`, `core/xmpp.c`, `core/store.c`, `core/main.c`, `core/classic.c`, `core/classic.h`, `core/screen.c`, `core/screen.h`, `core/photo.c`, `core/photo.h`, `core/picture.c`, `core/picture.h`, `core/text.c`, `core/text.h`, `screen/`, `install.sh`, `get.sh` | gpl-3.0-or-later | our choice |
 | `core/omemo.c`, `core/omemo.h` | agpl-3.0-only | written by closely following resonchat's go code, see below |
 | the finished program | agpl-3.0-only in practice | it has agpl-3.0-only code built in. gpl version 3 section 13 allows mixing the two |
 
@@ -24,6 +24,7 @@ anyone who gets the program must be able to get the full source, including the e
 | hpke-rs, hpke-rs-crypto | 0.7.0 | mpl-2.0 | franziskus kiefer and contributors |
 | picomemo (`core/picomemo/`), normal omemo 0.3 and omemo 2, copied without changes | 1.3.2, <https://github.com/mierenhoop/picomemo> commit `f678f05b42f864918469fc9b519e56974c6c7bf7` | isc, text in `core/picomemo/LICENSE` | 2024-2026 mierenhoop |
 | hacl* (`core/picomemo/hacl.c`, comes with picomemo) | same | mit and apache-2.0, texts in the file and in `licenses/` | inria, cmu, microsoft corporation, hacl* contributors |
+| rust's standard library, also in the screen | 1.99.1 | mit or apache-2.0 | the rust project contributors |
 | 129 other rust packages | `licenses/rust-packages.txt` | mit, apache-2.0, bsd, unlicense, unicode-3.0 | listed there |
 
 ## built into the screen
@@ -76,6 +77,8 @@ if we ever ship these inside a download, their license texts have to go with it.
 | re, `src/stun` | bsd-3-clause | checking our own way of asking for the public address |
 | i2pd 2.59.0, `Garlic.cpp`, `Datagram.cpp` | bsd-3-clause | read to find why packets were dropped |
 | monocles chat, `MessageParser.java` | agpl-3.0 | how the timer for disappearing messages is changed and turned off, when to believe that a message was deleted |
+| conversations, cheogram, monal, dino, converse.js and movim, their code for calls | gpl-3.0, gpl-3.0, bsd-2-clause, gpl-3.0-or-later, mpl-2.0, agpl-3.0 | read to find out what they send and expect in a call, and how they prove its keys with omemo |
+| libjuice 1.7.7, libdatachannel, re 4.14.0, libsrtp | mpl-2.0, mpl-2.0, bsd-3-clause, bsd-3-clause | read for comparison before we wrote our own connection for calls |
 | dino, `call_widget.vala`, `call_window` | gpl-3.0-or-later | which states a call has on the screen, and that a missed call stays in the chat |
 | toxic, `audio_call.c`, `help.c` | gpl-3.0 | choosing the sound devices and turning off the microphone in a terminal |
 | concord 2.2.2, its readme, <https://docs.rs/crate/concord> | gpl-3.0-only | a menu that shows what you can do, keys for the microphone and leaving a call |
@@ -101,13 +104,15 @@ if we ever ship these inside a download, their license texts have to go with it.
 | what | author |
 |---|---|
 | proto-xep omemo-pqxdh 0.0.16, from <https://codeberg.org/monocles/monocles_chat> | arne-brün vogelsang |
-| xeps 0030, 0045, 0054, 0060, 0066, 0077, 0084, 0115, 0147, 0158, 0163, 0172, 0184, 0191, 0198, 0199, 0203, 0221, 0231, 0249, 0280, 0308, 0313, 0333, 0334, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0440, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
+| xeps 0030, 0045, 0054, 0060, 0066, 0077, 0084, 0115, 0147, 0158, 0163, 0166, 0167, 0172, 0176, 0184, 0191, 0198, 0199, 0203, 0215, 0221, 0231, 0249, 0280, 0308, 0313, 0320, 0333, 0334, 0338, 0353, 0359, 0363, 0368, 0380, 0384, 0410, 0420, 0424, 0428, 0440, 0444, 0446, 0454, 0461, 0466 | xmpp standards foundation, <https://xmpp.org/extensions/> |
 | concord, <https://github.com/chojs23/concord>: a face next to each message and few frames. no code was used | chojs23 |
 | kitty's graphics protocol, <https://sw.kovidgoyal.net/kitty/graphics-protocol/> | kovid goyal |
 | sixel graphics, from the vt330/vt340 programmer reference | digital equipment corporation |
 | exif 2.3 (only which way up a photo goes), jpeg, png, webp container | cipa and jeita, itu, w3c, google |
 | tor's socks extensions: a name and password of its own for each way through tor | the tor project |
 | rfcs 1928, 1929, 2782, 5122, 5389, 5802, 5929, 6120, 6121, 7301, 7677, 9266 | ietf |
+| for calls: rfcs 3550, 3711, 5761, 5763, 5764, 5769, 6716, 7587, 7675, 7983, 8122, 8445, 8489, 8656, 8839 | ietf |
+| omemo encrypted keys of a call, <http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification> | daniel gultsch |
 | padmé padding, as described in the monocles spec | its authors, see the spec |
 
 don't copy from kage or axc (gpl-3.0-only) into the gpl-3.0-or-later files.

@@ -11,7 +11,7 @@
 
 xmpp is a great idea that can feel like homework. in many apps a call can show your ip address to the other side, and some turn calls off once you use tor. many trust a friend's new device by themselves, because the careful way means comparing long rows of letters and numbers. and the terminal clients we know can't call at all.
 
-clove does it differently. calls go over [i2p](https://i2pd.website), so neither of you sees the other's ip address, unless you both agree to a direct one. no device is trusted until you say so, not even your own second computer. and checking a friend is easy: they read you six words, you type them, done.
+clove does it differently. calls go over [i2p](https://i2pd.website), so neither of you sees the other's ip address, unless you both agree to a direct one. friends with another app can be called too, the normal way. no device is trusted until you say so, not even your own second computer. and checking a friend is easy: they read you six words, you type them, done.
 
 - **your friends can keep their app.** you pick a server you like and write to anybody whose app has omemo.
 - **it is encrypted before it leaves your computer.** between two clove users that is post-quantum, made to hold up against computers people are still trying to build.
@@ -50,7 +50,16 @@ their screen is a normal window, so make it as big as you like, press `f` for fu
 
 ## install
 
-clove runs on linux. get it and let the script do the work:
+clove runs on linux. the quick way, for x86_64, gets the finished programs from the [releases](https://github.com/zygerria/clove/releases):
+
+```sh
+curl -fLO https://raw.githubusercontent.com/zygerria/clove/main/get.sh
+sh get.sh
+```
+
+they need openssl 3.2 or newer, so debian 13 works and debian 12 doesn't. if something is missing, the script tells you what to install. run it again to update.
+
+or build it yourself and let the script do the work:
 
 ```sh
 git clone https://github.com/zygerria/clove
@@ -102,7 +111,8 @@ you can write before that, also while your friend is offline. it goes out encryp
 - your server can't read your private chats, but it knows who you talk to and when. a normal server also sees your ip address, unless you turn on tor. clove asks about that when you add the account, and `/settings` has it too. tor has to be running, clove never goes around it. servers are then looked up at 9.9.9.9, through tor. some servers refuse tor.
 - pick the same kind of server as your friend. i2p servers and normal ones usually can't reach each other. you can have an account on both, `/account` switches between them.
 - most servers never see your password when you log in. a few, like disroot and monocles, only take the password itself. clove tells you and asks first. use one there that you use nowhere else.
-- a direct call shows your ip address to the other side. clove warns you and asks first.
+- a direct call shows your ip address to the other side. clove warns you and asks first. if your server has a relay for calls, `/call relay` hides it from them, but your server sees it.
+- calls over i2p only work between two cloves. calling another app goes directly or over the relay, and needs a verified device of theirs. from an i2p account or with tor on there is no relay. it is the kind of call conversations, monal and dino use, but we only tested it with a test program so far, not with a real phone.
 - your friends can use any app. clove picks the best encryption it has. some apps have none, or have it turned off: then your message waits, and `/plain` lets you write anyway, after telling you who can read it. it works in every chat, `/plain off` takes it back, and the chat stays marked as not encrypted. if they had encryption before and it is gone, ask them first, because a server could be hiding it.
 - with friends who use another app, the encryption is usually the older one, without the post-quantum part. we tested messages and replies with one real app so far, poezio.
 

@@ -1,4 +1,4 @@
-use crate::app::{App, Chat, Entry, HOME, Item, Key, Mode, PARTS, SETTINGS, short};
+use crate::app::{App, Chat, Entry, HOME, Item, Key, Mode, PARTS, Route, SETTINGS, short};
 use crate::config::*;
 use crate::{picture, words};
 use image::RgbImage;
@@ -714,12 +714,12 @@ fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, panel: bool) {
     let mut inside = block.inner(area);
     wipe(f, t, area);
     f.render_widget(block, area);
-    let way = if c.direct { "directly" } else { "over i2p" };
+    let way = c.route.name();
     let time = format!("{}:{:02}", c.seconds / 60, c.seconds % 60);
     let (state, about) = match c.what.as_str() {
         "asking" => ("calls will reveal ip".fg(t.warn).bold(), "type /yes to agree, anything else stops"),
         "calling" => (format!("calling {way}").into(), "waiting for them to answer"),
-        "connecting" => (format!("connecting {way}").into(), if c.direct { "a few seconds" } else { "this can take a minute" }),
+        "connecting" => (format!("connecting {way}").into(), if c.route == Route::I2p { "this can take a minute" } else { "a few seconds" }),
         _ => (format!("{time}  {way}").into(), ""),
     };
     let mut all = vec![(if c.what == "asking" { "ctrl+x stop" } else { "ctrl+x hang up" }, "/hangup", fill(t.warn))];
@@ -981,8 +981,13 @@ fn ringing<W: Write>(f: &mut Frame, app: &mut App<W>, all: Rect) {
     let lines = vec![
         Line::from(vec![Span::from(cut(app.name(&c.who), width.saturating_sub(11))).fg(t.accent).bold(), " is calling".bold()]),
         Line::from(cut(&c.who, width)).fg(t.dim),
-        Line::from(if c.direct { "directly" } else { "over i2p" }),
-        if c.direct { Line::from("calls will reveal ip").fg(t.warn) } else { Line::from("your ip address stays hidden").fg(t.dim) },
+        Line::from(c.route.name()),
+        match c.route {
+            Route::Direct => Line::from("calls will reveal ip").fg(t.warn),
+            Route::I2p => Line::from("your ip address stays hidden").fg(t.dim),
+            Route::Relay => Line::from("your ip address stays hidden from them").fg(t.dim),
+            Route::Open => Line::from(""),
+        },
     ];
     f.render_widget(Paragraph::new(lines), Rect { height: inside.height.saturating_sub(1).min(4), ..inside });
     let all = [("ctrl+y accept", "/answer", fill(green(t))), ("ctrl+x decline", "/hangup", fill(t.warn))];

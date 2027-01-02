@@ -18,7 +18,7 @@ void ui_state(const char *chat, unsigned long number, const char *state);
 void ui_key(const char *chat, const char *state, int classic, const char *print);
 void ui_note(const char *chat, const char *text);
 void ui_group(const char *chat, int open);
-void ui_call(const char *chat, const char *what, int direct, long seconds, int mic, int voice,
+void ui_call(const char *chat, const char *what, int way, long seconds, int mic, int voice,
     int you, int them, int lost);
 void ui_share(const char *chat, const char *state, const char *what, const char *hear, const int *numbers);
 void ui_sound(const char *kind, const char *name, const char *about);
@@ -40,6 +40,11 @@ void omemo_drop(const char *to, unsigned long box);
 void omemo_refused(const char *who, struct node *n, const char *what);
 void omemo_handle(struct node *n);
 int omemo_signal(const char *to, const char *extra);
+int omemo_caller(const char *who, int fetch);
+int omemo_checked(const char *who, unsigned long device);
+char *omemo_wrap(const char *who, unsigned long device, const char *what);
+int omemo_unwrap(const char *who, struct node *enc, char *out, size_t size, unsigned long *device);
+int omemo_voices(void);
 unsigned long omemo_device(void);
 int omemo_known(const char *who);
 int omemo_friend(const char *who);

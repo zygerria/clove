@@ -28,6 +28,7 @@ int net_accept(void);
 int net_meet(const char *dest);
 int net_direct(char *out, size_t size);
 int net_direct_ready(void);
+int net_relay(struct sockaddr_in *out, const char *host, const char *port);
 int net_stun(const char *addr);
 const char *net_stun_now(void);
 extern const char *notify, *opener, *copier, *player, *stopper, *windows, *recorder, *packer,

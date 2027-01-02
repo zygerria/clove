@@ -40,6 +40,7 @@
 #define DELAY "urn:xmpp:delay delay"
 #define MUC "http://jabber.org/protocol/muc"
 #define CALL "urn:clove:call:0 call"
+#define JMI "urn:xmpp:jingle-message:0 "
 #define INVITE "jabber:x:conference"
 #define FORM(type, more) "<x xmlns='jabber:x:data' type='submit'><field " \
 	"var='FORM_TYPE' type='hidden'><value>" PUBSUB type "</value></field>" \
@@ -134,7 +135,9 @@ static const char *const title[] = { "PQ-OMEMO2", "OMEMO2", "OMEMO" };
 static const char *const level[] = { "owner", "admin", "member" };
 static const struct classic *const lib[] = { NULL, &classic2, &classic0 };
 static const char *const features[] = { AXOLOTL ".devicelist+notify", CAPS, DISCO,
-	PQ ":devices+notify", TIMER, RETRACT, TWOS ":devices+notify", REACT,
+	PQ ":devices+notify", TIMER, "urn:xmpp:jingle-message:0", "urn:xmpp:jingle:1",
+	"urn:xmpp:jingle:apps:dtls:0", "urn:xmpp:jingle:apps:rtp:1",
+	"urn:xmpp:jingle:apps:rtp:audio", "urn:xmpp:jingle:transports:ice-udp:1", RETRACT, TWOS ":devices+notify", REACT,
 	RECEIPTS };
 
 time_t omemo_when;
@@ -2335,6 +2338,51 @@ omemo_quantum(const char *to)
 }
 
 int
+omemo_caller(const char *who, int fetch)
+{
+	char jid[JID + 1];
+	int k;
+
+	if (!bare(jid, who) || !strcmp(jid, me) || room(jid))
+		return 0;
+	k = newest(jid) ? QUANTUM : OLD;
+	if (fetch)
+		(void)ready(k, jid);
+	return !trusted(k, jid) ? 0 : k == QUANTUM ? 2 : 1;
+}
+
+int
+omemo_checked(const char *who, unsigned long device)
+{
+	char jid[JID + 1];
+
+	return bare(jid, who) && device && device <= 0xffffffff && verified(OLD, jid, device);
+}
+
+char *
+omemo_wrap(const char *who, unsigned long device, const char *what)
+{
+	char jid[JID + 1];
+	struct target to = { jid, device };
+	struct buf plain = { 0 }, x = { 0 };
+	int ok;
+
+	if (!omemo_checked(who, device) || !bare(jid, who) || !ready(OLD, jid) ||
+	    !store_get(path(OLD, "session", jid, device), NULL))
+		return NULL;
+	str(&plain, what);
+	str(&x, "<encrypted xmlns='" AXOLOTL "'>");
+	ok = classical(OLD, &to, 1, &plain, &x);
+	str(&x, "</encrypted>");
+	used(OLD, jid, device);
+	wipe(&plain);
+	if (ok && save())
+		return (char *)x.p;
+	wipe(&x);
+	return NULL;
+}
+
+int
 omemo_mine(const char *who)
 {
 	char jid[JID + 1];
@@ -3920,22 +3968,24 @@ meant(int k, struct node *enc)
 	return 0;
 }
 
-static void
-takeclassic(int k, struct node *enc, const char *from, const char *to, time_t stamp)
+static int
+unlock(int k, struct node *enc, const char *from, const char *chat, uint32_t *device,
+    struct buf *plain, int *ok)
 {
-	struct node *hdr = kid(enc, k, "header"), *keys, *n, *cand[TRIES], *env = NULL,
-	    *load = kid(enc, k, "payload"), *body = NULL;
-	const char *chat = strcmp(to, me) ? to : from, *kex, *print;
-	struct buf data = { 0 }, iv = { 0 }, plain = { 0 };
-	char tag[NAME], jid[JID + 1], now[45], *safe;
+	struct node *hdr = kid(enc, k, "header"), *keys, *n, *cand[TRIES],
+	    *load = kid(enc, k, "payload");
+	const char *kex, *print;
+	struct buf data = { 0 }, iv = { 0 };
+	char tag[NAME], jid[JID + 1], now[45];
 	uchar pinned[33], identity[33] = { 5 }, key[CLASSIC_KEY];
 	size_t mine = 0, i, size;
 	uint32_t sid, rid;
-	int r = CLASSIC_BAD, again = 0, ok = 1;
+	int r = CLASSIC_BAD, again = 0, done = 0;
 
-	omemo_when = stamp;
+	*ok = 1;
 	if (!hdr || !number(node_attr(hdr, "sid"), &sid))
-		return;
+		return 0;
+	*device = sid;
 	snprintf(tag, sizeof tag, "%s key", ns[k]);
 	for (keys = k == OLD ? hdr : hdr->child; keys;
 	    keys = k == OLD ? NULL : keys->next) {
@@ -3950,12 +4000,12 @@ takeclassic(int k, struct node *enc, const char *from, const char *to, time_t st
 	if (!mine) {
 		if ((strcmp(from, me) || sid != self) && load)
 			ui_note(chat, "a message was not encrypted for this device");
-		return;
+		return 0;
 	}
 	print = store_text(path(k, "dev", from, sid));
 	if (!*print && crowded(k, from)) {
 		once("crowd", chat, "1", "too many devices, new ones are ignored");
-		return;
+		return 0;
 	}
 	if (*print)
 		EVP_DecodeBlock(pinned, (const uchar *)print, 44);
@@ -3983,15 +4033,38 @@ takeclassic(int k, struct node *enc, const char *from, const char *to, time_t st
 	used(k, from, sid);
 	if (!known(k, from, sid, now, NULL, 1) || !save())
 		goto end;
+	done = r == CLASSIC_ANSWER ? 2 : 1;
 	if (load) {
 		wipe(&data);
 		n = kid(hdr, k, "iv");
-		ok = unb64(&data, load->text) && data.len && (!n || unb64(&iv, n->text));
-		add(&plain, data.p, ok ? data.len : 0);
-		ok = ok && lib[k]->unseal(plain.p, &size, key, size, iv.p, iv.len,
+		*ok = unb64(&data, load->text) && data.len && (!n || unb64(&iv, n->text));
+		add(plain, data.p, *ok ? data.len : 0);
+		*ok = *ok && lib[k]->unseal(plain->p, &size, key, size, iv.p, iv.len,
 		    data.p, data.len);
-		if (ok)
-			plain.p[plain.len = size] = 0;
+		if (*ok)
+			plain->p[plain->len = size] = 0;
+	}
+end:
+	OPENSSL_cleanse(key, sizeof key);
+	wipe(&data);
+	wipe(&iv);
+	return done;
+}
+
+static void
+takeclassic(int k, struct node *enc, const char *from, const char *to, time_t stamp)
+{
+	struct node *env = NULL, *load = kid(enc, k, "payload"), *body = NULL;
+	const char *chat = strcmp(to, me) ? to : from;
+	struct buf data = { 0 }, plain = { 0 };
+	char *safe;
+	uint32_t sid;
+	int ok, r;
+
+	omemo_when = stamp;
+	if (!(r = unlock(k, enc, from, chat, &sid, &plain, &ok)))
+		goto end;
+	if (load) {
 		if (ok && k == TWO) {
 			ok = opened(k, plain.p, plain.len, from, to, stamp, &env);
 			body = node_get(node_get(env, SCE " content"), "jabber:client body");
@@ -3999,7 +4072,6 @@ takeclassic(int k, struct node *enc, const char *from, const char *to, time_t st
 				body = node_get(node_get(env, SCE " content"), SCE " body");
 		} else if (ok && (ok = strlen((char *)plain.p) == plain.len)) {
 			safe = xmpp_escape((char *)plain.p);
-			wipe(&data);
 			str(&data, "<body>");
 			str(&data, safe);
 			str(&data, "</body>");
@@ -4012,14 +4084,30 @@ takeclassic(int k, struct node *enc, const char *from, const char *to, time_t st
 			ui_note(chat, "a message was damaged, forged or too old, dropped");
 	}
 	deliver(k, from, to, sid, enc->up, ok && k == TWO ?
-	    node_get(env, SCE " content") : NULL, ok && body ? body->text : NULL,
-	    r == CLASSIC_ANSWER);
+	    node_get(env, SCE " content") : NULL, ok && body ? body->text : NULL, r == 2);
 end:
 	node_free(env);
-	OPENSSL_cleanse(key, sizeof key);
 	wipe(&data);
-	wipe(&iv);
 	wipe(&plain);
+}
+
+int
+omemo_unwrap(const char *who, struct node *enc, char *out, size_t size, unsigned long *device)
+{
+	struct buf plain = { 0 };
+	char jid[JID + 1];
+	uint32_t sid;
+	int ok = 0, got;
+
+	got = bare(jid, who) && unlock(OLD, enc, jid, jid, &sid, &plain, &ok) && ok && plain.p &&
+	    plain.len < size && strlen((char *)plain.p) == plain.len && verified(OLD, jid, sid);
+	if (got) {
+		strcpy(out, (char *)plain.p);
+		*device = sid;
+	}
+	wipe(&plain);
+	publish(OLD);
+	return got;
 }
 
 static void
@@ -4189,6 +4277,18 @@ end:
 	wipe(&commit);
 }
 
+int
+omemo_voices(void)
+{
+	return !net_i2p(store_text("host")) && !net_tor(-1) && !net_onion(store_text("host"));
+}
+
+static const char *
+feature(size_t i)
+{
+	return strstr(features[i], ":jingle") && !omemo_voices() ? NULL : features[i];
+}
+
 char *
 omemo_presence(void)
 {
@@ -4199,6 +4299,8 @@ omemo_presence(void)
 
 	str(&b, "client/console//<");
 	for (i = 0; i < sizeof features / sizeof *features; i++) {
+		if (!feature(i))
+			continue;
 		str(&b, features[i]);
 		str(&b, "<");
 	}
@@ -4222,12 +4324,15 @@ omemo_disco(struct node *n)
 	size_t i;
 
 	if (!q || strcmp(node_attr(n, "type"), "get") || (*from && (!bare(jid, from) ||
-	    (strcmp(jid, me) && strcmp(jid, strchr(me, '@') + 1)))))
+	    (strcmp(jid, me) && strcmp(jid, strchr(me, '@') + 1) &&
+	    !*store_text(about("share", jid))))))
 		return 0;
 	id = xmpp_escape(node_attr(n, "id"));
 	to = xmpp_escape(from);
 	node = xmpp_escape(node_attr(q, "node"));
 	for (i = 0; i < sizeof features / sizeof *features; i++) {
+		if (!feature(i))
+			continue;
 		str(&b, "<feature var='");
 		str(&b, features[i]);
 		str(&b, "'/>");
@@ -4611,11 +4716,11 @@ awaited(const char *jid)
 void
 omemo_handle(struct node *n)
 {
-	struct node *m = n, *c, *enc;
+	struct node *m = n, *c, *enc, *jmi;
 	static char bounced[64];
 	char from[JID + 1], to[JID + 1], id[JID + 1], why[128], line[NAME], *host;
 	time_t stamp = 0;
-	int k, best;
+	int k, best, old;
 	struct sent *s;
 	struct room *r = NULL, *g;
 
@@ -4666,8 +4771,13 @@ omemo_handle(struct node *n)
 	    !bare(to, *node_attr(m, "to") ? node_attr(m, "to") : me) ||
 	    (strcmp(from, me) && strcmp(to, me)))
 		return;
+	old = node_get(n, MAM " result") != NULL;
+	for (jmi = m->child; jmi && strncmp(jmi->name, JMI, sizeof JMI - 1); jmi = jmi->next)
+		;
 	if (!strcmp(node_attr(m, "type"), "error")) {
-		if (!strncmp(node_attr(m, "id"), "empty", 5) ||
+		if (jmi && !old)
+			call_failed(from, jmi);
+		if (jmi || !strncmp(node_attr(m, "id"), "empty", 5) ||
 		    !strcmp(node_attr(m, "id"), bounced))
 			return;
 		snprintf(bounced, sizeof bounced, "%s", node_attr(m, "id"));
@@ -4688,6 +4798,11 @@ omemo_handle(struct node *n)
 		    (!strcmp(node_attr(c, "from"), host) ||
 		    !strcmp(node_attr(c, "from"), me)))
 			stamp = when(node_attr(c, "stamp"));
+	if (jmi) {
+		omemo_when = stamp;
+		call_told(from, node_attr(m, "from"), jmi, stamp, old);
+		return;
+	}
 	c = node_get(m, INVITE " x");
 	if (bare(id, node_attr(c, "jid")) ||
 	    (node_get(node_get(m, MUC "#user x"), MUC "#user invite") && bare(id, from))) {

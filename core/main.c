@@ -63,7 +63,7 @@ static time_t soon;
 static char *links[LINKS], *places[LINKS];
 static unsigned long linked, fetching;
 static char *early[EARLY];
-static int gone, rung, quiet, opening, plainly, stage, redial, escaped, hidden = -1;
+static int gone, rung, quiet, opening, plainly, stage, redial, stale, escaped, hidden = -1;
 static char account[33], next[33], phrase[256], pass[256], owed[256];
 static const char *trouble = "";
 
@@ -1763,10 +1763,10 @@ ui_key(const char *chat, const char *state, int classic, const char *print)
 }
 
 void
-ui_call(const char *chat, const char *what, int direct, long seconds, int mic, int voice,
+ui_call(const char *chat, const char *what, int way, long seconds, int mic, int voice,
     int you, int them, int lost)
 {
-	static int was = 1, sounded = 1;
+	static int was = 1, sounded = 1, rang;
 
 	if (!screen_on && mic != was)
 		ui_note(chat, mic ? "your microphone is on" : "your microphone is off");
@@ -1774,10 +1774,11 @@ ui_call(const char *chat, const char *what, int direct, long seconds, int mic, i
 		ui_note(chat, voice ? "you hear them again" : "you don't hear them now, they aren't told");
 	was = mic;
 	sounded = voice;
-	if (!strcmp(what, "ringing"))
+	if (!strcmp(what, "ringing") && !rang)
 		bell(NULL, 0);
+	rang = !strcmp(what, "ringing");
 	if (screen_on)
-		printf("v\t%s\t%s\t%d\t%ld\t%d\t%d\t%d\t%d\t%d\n", chat, what, direct, seconds,
+		printf("v\t%s\t%s\t%d\t%ld\t%d\t%d\t%d\t%d\t%d\n", chat, what, way, seconds,
 		    mic, voice, you, them, lost);
 }
 
@@ -2022,6 +2023,8 @@ handle(struct node *n)
 	omemo_when = 0;
 	file_handle(n);
 	picture_handle(n);
+	if (!strcmp(n->name, "jabber:client iq") && call_iq(n))
+		return;
 	if (!roster(n) && !strcmp(n->name, "jabber:client iq") &&
 	    (!strcmp(type, "get") || !strcmp(type, "set")) && !omemo_disco(n)) {
 		id = xmpp_escape(node_attr(n, "id"));
@@ -2071,7 +2074,7 @@ set(const char *key, const char *value)
 	else if (!strcmp(key, "tor") && tunnel() && !net_i2p(store_text("host"))) {
 		file_stop();
 		xmpp_hangup();
-		redial = 1;
+		redial = stale = 1;
 	}
 	else if (!strcmp(key, "history")) {
 		expire();
@@ -2701,9 +2704,9 @@ command(void)
 	else if (!strncmp(line, "/call ", 6)) {
 		voice_keep();
 		call_start(who, rest ? rest : "");
-	} else if (!strcmp(line, "/answer")) {
+	} else if (!strcmp(line, "/answer") || !strcmp(line, "/answer direct")) {
 		voice_keep();
-		call_answer();
+		call_answer(who);
 	}
 	else if (!strcmp(line, "/record") || !strcmp(line, "/record off")) {
 		if ((to = voice_end(!*who))) {
@@ -2760,8 +2763,8 @@ command(void)
 		    "/send name@server file, /get number, /view number, /forward name@server number, /stop, "
 		    "/record name@server, /record, /record off, "
 		    "/account name, /accept name@server, /backup, "
-		    "/call name@server i2p, /call name@server direct, "
-		    "/answer, /hangup, /mic, /voice, /screen, /watch, /stream, /stun address:port, /delete");
+		    "/call name@server i2p, /call name@server relay, /call name@server direct, "
+		    "/answer, /answer direct, /hangup, /mic, /voice, /screen, /watch, /stream, /stun address:port, /delete");
 	else if (*line)
 		omemo_seen(who);
 	return 1;
@@ -2928,9 +2931,11 @@ run(int plain)
 	contacts(addr);
 	if (!omemo_open(addr))
 		return fail("could not make or load your keys");
-	appear(0);
+	stale = 1;
 	for (;;) {
 		redial = 0;
+		if (stale)
+			appear(0);
 		puts(net_tor(-1) && !net_i2p(store_text("host")) ? "connecting over tor" : "connecting");
 		if ((ok = reach()) < 0) {
 			bye();
@@ -2948,12 +2953,15 @@ run(int plain)
 				puts("the private i2p connection failed, using the router's "
 				    "shared proxy, so this can be linked to your other i2p traffic");
 			wait = 5;
-			if (ok == 2)
+			if (ok == 2) {
 				omemo_awake();
-			else {
+				if (stale)
+					appear(1);
+			} else {
 				omemo_start();
 				file_again();
 			}
+			stale = 0;
 			while ((what = xmpp_wait(0, file_fd(), call_fd(), share_fd(), voice_fd()))) {
 				if (what == 2 && !command())
 					break;

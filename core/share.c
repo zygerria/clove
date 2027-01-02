@@ -1341,7 +1341,7 @@ share_ready(void)
 	const char *who = call_live(&direct);
 
 	if (!who)
-		ui_note("", "you can only show your screen in a call");
+		ui_note("", call_screenless());
 	else if (state == OFFERED)
 		ui_note(who, "they want to show you theirs, /watch looks at it");
 	else if (state)
@@ -1488,8 +1488,11 @@ share_heard(const char *from_who, const char *what, struct node *n)
 {
 	const char *a = node_attr(n, "address"), *k = node_attr(n, "key");
 
-	if (!call_live(&direct))
+	if (!call_live(&direct)) {
+		if (!strcmp(what, "screen"))
+			call_send("blind", "");
 		return;
+	}
 	if (!strcmp(what, "screen")) {
 		if (state) {
 			call_send("blind", "");

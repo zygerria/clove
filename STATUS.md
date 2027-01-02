@@ -49,12 +49,18 @@ everything it does, and what you should know before you rely on it. how to insta
 - when a server refuses a message or a friend request, clove shows the reason it gave. accounts on i2p and on normal servers usually can't reach each other, clove says so instead of trying forever
 
 **calls**
-- over i2p, or direct. a direct call sounds better but shows both ip addresses, so both sides have to say yes first
-- a call shows who it is and if it is over i2p or direct, with buttons to accept or decline. `ctrl+y` accepts, `ctrl+x` declines or hangs up, `ctrl+t` turns your microphone off
+- over i2p, over a relay, or direct. a direct call sounds better but shows both ip addresses, so each side is asked first
+- i2p calls only work between two cloves. the other two are the kind other apps know (jingle, with dtls-srtp), so they can call you and you can call them: only sound, no video. it was written from the standards and tested against another implementation, aiortc, but not with a real phone app yet
+- the relay is the one of your own server (turn, over udp), not every server has one. it sees your ip address, when a call is made and how much is sent, but it can't listen. the other side sees only the relay. if your server has none, clove says so, and nothing is sent directly without your yes
+- somebody can only be called once you verified a device of theirs. the keys of a call are proven with the encryption of your chat: between two cloves with the post-quantum one, with another app with omemo 0.3. an app that doesn't do that, like converse in a browser, can't be called
+- your server sees that a call is made, and the addresses in it when it is direct. an i2p call is only an encrypted message to it
+- on an i2p account or with tor on there is no relay, and clove doesn't tell other apps that it can be called, so there it is over i2p or, after the warning, direct. a direct call never goes through i2p or tor
+- clove from before this can't make direct calls with this one, both need the new version
+- a call shows who it is and if it is over i2p, a relay or direct, with buttons to accept or decline. `ctrl+y` accepts, `ctrl+x` declines or hangs up, `ctrl+t` turns your microphone off
 - a button next to their voice mutes it, or `/voice`. only you don't hear them then, they aren't told, and you still see when they talk
 - shows the time, how loud each side is and how much sound was lost
 - microphone and speakers can be chosen in `/settings`
-- show your screen in a call, over i2p or direct: the button at the top of the call, or `/screen`. clove asks on a page of its own what they should see: all of it, a part you draw with the mouse, or one window. then what they should hear: nothing, one program, or everything but the call. nothing is sent before they agree, and only a part you draw is recorded before that, to draw it. `/screen` again, locking or hanging up stops it
+- show your screen in a call between two cloves, over i2p or direct, not over a relay: the button at the top of the call, or `/screen`. clove asks on a page of its own what they should see: all of it, a part you draw with the mouse, or one window. then what they should hear: nothing, one program, or everything but the call. nothing is sent before they agree, and only a part you draw is recorded before that, to draw it. `/screen` again, locking or hanging up stops it
 - `/watch` opens the screen they show you in a window, it needs mpv and ffmpeg. it is a normal window: `f` or a double click is fullscreen, it can have any size and go to any workspace. what they send is opened by a program without network that can't write files, mpv only gets finished pictures
 - while a screen is shown, both sides have a panel for it, with how sharp and how fast it is right now. both can choose the picture: `smooth` is 720p and up to 30 a second, `sharp` up to 1080p and 10 a second, for reading, `light` 360p and 15 a second. the one who watches sets how loud it is or mutes it, the one who shows can turn the sound off, then it isn't recorded either. `/stream` does the same from the keyboard
 - direct it stays close to 30 a second down to 1 mbit upload: if the connection is slow, clove makes the picture less sharp first and only then leaves some out, and it connects again by itself. over i2p it tries the same, but how much gets through changes all the time: in our tests 9 to 24 a second, mostly 1 to 4 seconds late, with pauses of some seconds, once 13. it opens after 10 to 30 seconds, clove gets the tunnels ready when the call starts
@@ -94,6 +100,7 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - phone apps, like monocles, on the other side. with converse in a browser, messages were tried in both directions, encrypted and not, and it showed a status after `/share`, a profile and a picture
 - groups across two i2p servers
 - calls between two different normal servers, only on the same one
+- calls with a real phone app, like conversations or monal, and with dino. calls over the relay of a real server. a call ends when a phone changes from wifi to mobile
 - reactions and file names with another app
 - a picture somebody else set in converse or another app, outside of the tests
 - copying on wayland

@@ -3,6 +3,7 @@
 #include <netinet/in.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
+#include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <opus.h>
 #include <poll.h>
@@ -14,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <sys/wait.h>
@@ -21,18 +23,23 @@
 #include <unistd.h>
 
 #include "call.h"
+#include "jingle.h"
+#include "jitter.h"
 #include "net.h"
 #include "omemo.h"
+#include "rtc.h"
 #include "share.h"
 #include "store.h"
 
 #define NS "urn:clove:call:0"
 
 enum { KEY = 32, TAG = 16, RATE = 48000, FRAME = RATE * 60 / 1000, MAXDATA = 400,
-	SLOTS = 128, SPARE = 5, CLOSE = 2, BEHIND = 10, WINDOW = 100, HUSH = 300, SILENCE = 45, RING = 90, SETUP = 180, PUNCH = 20,
+	SLOTS = 128, SPARE = 5, BEHIND = 10, WINDOW = 100, HUSH = 300, SILENCE = 45, RING = 90, SETUP = 180, REACH = 45, RINGS = 60, SEEK = 10, PROVE = 15,
 	LINES = 4, ONE = 700, ADDRESS = LINES * ONE };
 enum { NOTHING, START, ANSWER };
 enum { IDLE, CALLING, RINGING, ANSWERED, TALKING };
+enum { UNKNOWN, NONE, FOUND };
+enum { I2P, STRAIGHT, RELAY, LOOKING };
 
 struct slot {
 	uint32_t seq;
@@ -49,10 +56,9 @@ static volatile int hush, deaf, spoken, heard;
 static unsigned char sendkey[KEY], recvkey[KEY];
 static char head[LINES][ONE + 64], name[LINES][64], own[LINES][ONE];
 static struct sockaddr_in to[LINES];
-static int direct, lines = LINES, spare = SPARE;
-static uint32_t latest;
+static int way;
 
-static char peer[256], id[33], address[ADDRESS], theirs[ADDRESS];
+static char peer[256], id[JINGLE_ID], far[3072], address[ADDRESS], theirs[ADDRESS];
 static unsigned char mykey[KEY], theirkey[KEY];
 static int state, wire = -1;
 static size_t waiting;
@@ -62,6 +68,12 @@ static char wanted[256];
 static unsigned long partner;
 static time_t since;
 static pid_t worker;
+static struct offer mine, other;
+static struct relay relay;
+static char proof[100];
+static unsigned char sealkey[KEY], theirseal[KEY];
+static int caller, quantum, seeking, offered, joined, hurry, sealed, rang, ending, relayed;
+static time_t heard_offer;
 
 void
 hex(char *out, const unsigned char *in, size_t n)
@@ -132,7 +144,7 @@ transmit(const unsigned char *data, int len)
 	pthread_mutex_lock(&lock);
 	memcpy(out, to, sizeof out);
 	pthread_mutex_unlock(&lock);
-	for (i = 0; i < lines; i++) {
+	for (i = 0; i < LINES; i++) {
 		memcpy(p, head[i], headlen[i]);
 		memcpy(p + headlen[i], q, 4 + len + TAG);
 		sendto(net[i], p, headlen[i] + 4 + len + TAG, 0,
@@ -157,10 +169,6 @@ receive(int from)
 	if (!scramble(0, recvkey, seq, p + 4, len, data, p + 4 + len))
 		return 0;
 	pthread_mutex_lock(&lock);
-	if (direct && seq > latest) {
-		latest = seq;
-		to[0] = src;
-	}
 	if (!len) {
 		pthread_mutex_unlock(&lock);
 		return 1;
@@ -171,7 +179,7 @@ receive(int from)
 	}
 	if ((int32_t)(seq - next) >= 0) {
 		if (seq - next >= SLOTS) {
-			next = seq - spare;
+			next = seq - SPARE;
 			high = seq;
 		}
 		if ((int32_t)(seq - high) > 0)
@@ -236,10 +244,10 @@ frame(OpusDecoder *dec, opus_int16 *pcm)
 	memset(pcm, 0, FRAME * sizeof *pcm);
 	pthread_mutex_lock(&lock);
 	depth = started ? (int32_t)(high - next) + 1 : 0;
-	if (!playing && depth > spare)
-		for (; depth > 0 && (!held(next) || (!played && depth > spare + 1)); depth--)
+	if (!playing && depth > SPARE)
+		for (; depth > 0 && (!held(next) || (!played && depth > SPARE + 1)); depth--)
 			next++;
-	if (!playing && depth <= spare) {
+	if (!playing && depth <= SPARE) {
 		pthread_mutex_unlock(&lock);
 		return;
 	}
@@ -249,7 +257,7 @@ frame(OpusDecoder *dec, opus_int16 *pcm)
 	if (depth < low)
 		low = depth;
 	if (++count == WINDOW) {
-		extra = low - spare - 1;
+		extra = low - SPARE - 1;
 		if (extra > BEHIND) {
 			next += extra;
 			depth -= extra;
@@ -259,11 +267,11 @@ frame(OpusDecoder *dec, opus_int16 *pcm)
 		count = 0;
 	}
 	dry = decode(dec, pcm, depth) ? 0 : dry + 1;
-	if (extra > 0 && depth > spare + 1 && quiet(pcm)) {
+	if (extra > 0 && depth > SPARE + 1 && quiet(pcm)) {
 		decode(dec, pcm, depth - 1);
 		extra--;
 	}
-	if (dry == spare) {
+	if (dry == SPARE) {
 		playing = dry = extra = count = 0;
 		low = SLOTS;
 	}
@@ -271,11 +279,11 @@ frame(OpusDecoder *dec, opus_int16 *pcm)
 }
 
 static void
-loud(volatile int *peak, const opus_int16 *pcm)
+loud(volatile int *peak, const opus_int16 *pcm, int n)
 {
 	int i, most = *peak;
 
-	for (i = 0; i < FRAME; i++)
+	for (i = 0; i < n; i++)
 		if (abs(pcm[i]) > most)
 			most = abs(pcm[i]);
 	*peak = most;
@@ -293,23 +301,23 @@ level(volatile int *peak)
 }
 
 static pa_simple *
-sound(pa_stream_direction_t way, const char *what)
+sound(pa_stream_direction_t flow, const char *what, uint32_t size)
 {
 	pa_sample_spec spec = { PA_SAMPLE_S16NE, RATE, 1 };
-	pa_buffer_attr attr = { (uint32_t)-1, FRAME * 2 * 2, (uint32_t)-1, (uint32_t)-1,
-		FRAME * 2 };
-	const char *kind = way == PA_STREAM_RECORD ? "microphone" : "speakers",
+	pa_buffer_attr attr = { (uint32_t)-1, size * 2 * 2, (uint32_t)-1, (uint32_t)-1,
+		size * 2 };
+	const char *kind = flow == PA_STREAM_RECORD ? "microphone" : "speakers",
 	    *dev = store_text(kind);
 	pa_simple *s;
 	char why[100];
 	int e;
 
-	s = pa_simple_new(NULL, "clove", way, *dev ? dev : NULL, what, &spec, NULL,
+	s = pa_simple_new(NULL, "clove", flow, *dev ? dev : NULL, what, &spec, NULL,
 	    &attr, &e);
 	if (!s && *dev) {
 		dprintf(line, "!the %s you chose can't be used, taking the default\n",
 		    kind);
-		s = pa_simple_new(NULL, "clove", way, NULL, what, &spec, NULL, &attr, &e);
+		s = pa_simple_new(NULL, "clove", flow, NULL, what, &spec, NULL, &attr, &e);
 	}
 	if (!s) {
 		snprintf(why, sizeof why, "no %s: %s", kind, pa_strerror(e));
@@ -321,7 +329,7 @@ sound(pa_stream_direction_t way, const char *what)
 static void *
 talk(void *arg)
 {
-	pa_simple *in = sound(PA_STREAM_RECORD, "call, microphone");
+	pa_simple *in = sound(PA_STREAM_RECORD, "call, microphone", FRAME);
 	unsigned char data[MAXDATA];
 	opus_int16 pcm[FRAME];
 	OpusEncoder *enc = opus_encoder_create(RATE, 1, OPUS_APPLICATION_AUDIO, NULL);
@@ -336,7 +344,7 @@ talk(void *arg)
 	while (pa_simple_read(in, pcm, sizeof pcm, NULL) >= 0) {
 		if (hush)
 			memset(pcm, 0, sizeof pcm);
-		loud(&spoken, pcm);
+		loud(&spoken, pcm, FRAME);
 		if ((n = opus_encode(enc, pcm, FRAME, data, sizeof data)) > 0)
 			transmit(data, n);
 	}
@@ -347,7 +355,7 @@ talk(void *arg)
 static void *
 listen_in(void *arg)
 {
-	pa_simple *out = sound(PA_STREAM_PLAYBACK, "call");
+	pa_simple *out = sound(PA_STREAM_PLAYBACK, "call", FRAME);
 	OpusDecoder *dec = opus_decoder_create(RATE, 1, NULL);
 	opus_int16 pcm[FRAME];
 
@@ -355,7 +363,7 @@ listen_in(void *arg)
 		quit("no sound decoder");
 	do {
 		frame(dec, pcm);
-		loud(&heard, pcm);
+		loud(&heard, pcm, FRAME);
 		if (deaf)
 			memset(pcm, 0, sizeof pcm);
 	} while (pa_simple_write(out, pcm, sizeof pcm, NULL) >= 0);
@@ -401,13 +409,10 @@ told(void)
 	    !unhex(sendkey, a, KEY) || !unhex(recvkey, b, KEY))
 		finish();
 	next_one = strtok(s + 5 + 130, ",");
-	for (i = 0; i < lines; i++, next_one = strtok(NULL, ",")) {
-		if (!next_one || strlen(next_one) >= ONE ||
-		    (direct && !net_address(&to[i], next_one)))
+	for (i = 0; i < LINES; i++, next_one = strtok(NULL, ",")) {
+		if (!next_one || strlen(next_one) >= ONE)
 			quit("they sent a broken address");
-		if (!direct)
-			headlen[i] = snprintf(head[i], sizeof head[i], "%s %s\n",
-			    name[i], next_one);
+		headlen[i] = snprintf(head[i], sizeof head[i], "%s %s\n", name[i], next_one);
 	}
 	OPENSSL_cleanse(s, sizeof s);
 	n = 0;
@@ -419,8 +424,7 @@ dial(void *arg)
 {
 	int i = (char (*)[ONE])arg - own;
 
-	net[i] = direct ? net_direct(own[i], ONE) :
-	    net_packets(i, name[i], sizeof name[i], own[i], ONE);
+	net[i] = net_packets(i, name[i], sizeof name[i], own[i], ONE);
 	if (net[i] < 0)
 		quit(net_error);
 	return NULL;
@@ -436,48 +440,36 @@ work(void)
 	struct pollfd p[1 + LINES];
 	pthread_t t, dials[LINES];
 	int ready = 0, i, got;
-	char go[3];
 
-	if (direct) {
-		lines = 1;
-		spare = CLOSE;
-		p[0].fd = line;
-		p[0].events = POLLIN;
-		if (poll(p, 1, SETUP * 1000) <= 0)
-			quit("no answer");
-		if (read(line, go, sizeof go) != sizeof go)
-			_exit(0);
-		limit = time(NULL) + SETUP;
-	}
-	for (i = 0; i < lines; i++)
+	for (i = 0; i < LINES; i++)
 		if (pthread_create(&dials[i], NULL, dial, own[i]))
 			quit("could not start the call");
-	for (i = 0; i < lines; i++)
+	for (i = 0; i < LINES; i++)
 		pthread_join(dials[i], NULL);
-	for (i = 0; i < lines && !direct; i++) {
+	for (i = 0; i < LINES; i++) {
 		to[i].sin_family = AF_INET;
 		to[i].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 		to[i].sin_port = htons(net_packet_port());
 	}
-	for (i = 0; i < lines; i++)
+	for (i = 0; i < LINES; i++)
 		dprintf(line, "%c%s", i ? ',' : '=', own[i]);
 	dprintf(line, "\n");
 	for (;;) {
 		p[0].fd = line;
-		for (i = 0; i <= lines; i++) {
+		for (i = 0; i <= LINES; i++) {
 			if (i)
 				p[i].fd = net[i - 1];
 			p[i].events = POLLIN;
 			p[i].revents = 0;
 		}
-		if (poll(p, 1 + lines, 200) < 0 && errno != EINTR)
+		if (poll(p, 1 + LINES, 200) < 0 && errno != EINTR)
 			quit("the call broke");
 		now = time(NULL);
 		if (p[0].revents && told()) {
 			ready = 1;
-			limit = now + (direct ? PUNCH : SETUP);
+			limit = now + SETUP;
 		}
-		for (got = 0, i = 1; i <= lines; i++) {
+		for (got = 0, i = 1; i <= LINES; i++) {
 			if (p[i].revents && ready)
 				got |= receive(p[i].fd);
 			else if (p[i].revents)
@@ -508,10 +500,183 @@ work(void)
 			    all, gone);
 		}
 		if (!begun && now > limit)
-			quit(direct ? "no direct connection, your routers may not allow it. "
-			    "a call over i2p still works" : "no connection");
+			quit("no connection");
 		if (begun && now - last > SILENCE)
 			quit("the other side went silent");
+	}
+}
+
+static void *
+speak(void *arg)
+{
+	pa_simple *in = sound(PA_STREAM_RECORD, "call, microphone", JITTER_STEP);
+	OpusEncoder *enc = opus_encoder_create(RATE, 1, OPUS_APPLICATION_VOIP, NULL);
+	opus_int16 pcm[JITTER_STEP];
+	unsigned char data[MAXDATA];
+	uint32_t at;
+	int n;
+
+	if (!enc || RAND_bytes((unsigned char *)&at, sizeof at) != 1)
+		quit("no sound encoder");
+	opus_encoder_ctl(enc, OPUS_SET_BITRATE(48000));
+	opus_encoder_ctl(enc, OPUS_SET_VBR(0));
+	opus_encoder_ctl(enc, OPUS_SET_INBAND_FEC(1));
+	opus_encoder_ctl(enc, OPUS_SET_PACKET_LOSS_PERC(5));
+	while (pa_simple_read(in, pcm, sizeof pcm, NULL) >= 0) {
+		if (hush)
+			memset(pcm, 0, sizeof pcm);
+		loud(&spoken, pcm, JITTER_STEP);
+		if ((n = opus_encode(enc, pcm, JITTER_STEP, data, sizeof data)) > 0)
+			(void)rtc_send(data, n, at);
+		at += JITTER_STEP;
+	}
+	quit("the microphone stopped");
+	return arg;
+}
+
+static void *
+hear(void *arg)
+{
+	pa_simple *out = sound(PA_STREAM_PLAYBACK, "call", JITTER_STEP);
+	OpusDecoder *dec = opus_decoder_create(RATE, 1, NULL);
+	opus_int16 pcm[JITTER_STEP];
+
+	if (!dec)
+		quit("no sound decoder");
+	do {
+		jitter_get(dec, pcm);
+		loud(&heard, pcm, JITTER_STEP);
+		if (deaf)
+			memset(pcm, 0, sizeof pcm);
+	} while (pa_simple_write(out, pcm, sizeof pcm, NULL) >= 0);
+	quit("the speakers stopped");
+	return arg;
+}
+
+static int
+order(const char *s)
+{
+	static struct offer o;
+	unsigned char mix[RTC_MIX];
+	char key[2 * RTC_MIX + 1], at[32];
+	unsigned long rank;
+
+	if (!strncmp(s, "mic ", 4)) {
+		hush = s[4] == '0';
+	} else if (!strncmp(s, "ear ", 4)) {
+		deaf = s[4] == '0';
+	} else if (sscanf(s, "way %31s %lu", at, &rank) == 2) {
+		(void)rtc_candidate(at, rank);
+	} else if (sscanf(s, "peer %259s %259s %11s %99s %d %64s", o.name, o.pass, o.setup,
+	    o.print, &o.kind, key) == 6) {
+		if (!rtc_peer(o.name, o.pass, o.setup, o.print, o.kind,
+		    unhex(mix, key, sizeof mix) ? mix : NULL))
+			quit(rtc_error);
+		OPENSSL_cleanse(mix, sizeof mix);
+		OPENSSL_cleanse(key, sizeof key);
+		return 1;
+	} else {
+		rtc_close();
+		jitter_count(&played, &lost);
+		finish();
+	}
+	return 0;
+}
+
+static int
+orders(void)
+{
+	static char s[4000];
+	static size_t n;
+	char *end;
+	int met = 0;
+	ssize_t got = read(line, s + n, sizeof s - 1 - n);
+
+	if (got <= 0) {
+		rtc_close();
+		_exit(0);
+	}
+	s[n += got] = 0;
+	while ((end = strchr(s, '\n'))) {
+		*end++ = 0;
+		met |= order(s);
+		n -= end - s;
+		memmove(s, end, n + 1);
+	}
+	OPENSSL_cleanse(s + n, sizeof s - n);
+	return met;
+}
+
+static void
+chat(void)
+{
+	struct sockaddr_in to_relay;
+	struct pollfd p[2];
+	struct timespec t;
+	long long ms, said = 0, limit = 0;
+	pthread_t both[2];
+	char self[700], at[32] = "";
+	int fd, r, met = 0, told_self = 0;
+
+	if (way == RELAY && !net_relay(&to_relay, relay.host, relay.port))
+		quit(net_error);
+	fd = way == RELAY ? socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0) : net_direct(at, sizeof at);
+	if (fd < 0)
+		quit(way == RELAY ? "no packet socket" : net_error);
+	rtc_sound = jitter_put;
+	if (!rtc_open(fd, way == RELAY ? &to_relay : NULL, relay.user, relay.pass, caller))
+		quit(rtc_error);
+	OPENSSL_cleanse(&relay, sizeof relay);
+	for (;;) {
+		p[0].fd = line;
+		p[1].fd = fd;
+		p[0].events = p[1].events = POLLIN;
+		p[0].revents = p[1].revents = 0;
+		if (poll(p, 2, 20) < 0 && errno != EINTR)
+			quit("the call broke");
+		if (p[0].revents)
+			met |= orders();
+		while (p[1].revents && rtc_read())
+			;
+		clock_gettime(CLOCK_MONOTONIC, &t);
+		ms = t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+		if (!limit)
+			limit = ms + REACH * 1000;
+		if (!told_self && (r = rtc_gathered())) {
+			if (r < 0 || !rtc_self(self, sizeof self, at))
+				quit(rtc_error);
+			dprintf(line, "=%s\n", self);
+			told_self = 1;
+		}
+		if ((r = rtc_tick()) < 0) {
+			rtc_close();
+			jitter_count(&played, &lost);
+			if (r == -2 && begun)
+				finish();
+			quit(rtc_error);
+		}
+		if (r && !begun) {
+			begun = 1;
+			dprintf(line, "+\n");
+			setenv("PULSE_PROP", "media.role=phone", 1);
+			if (pthread_create(&both[0], NULL, speak, NULL) ||
+			    pthread_create(&both[1], NULL, hear, NULL))
+				quit("could not start the sound");
+		}
+		if (!begun && ms > limit)
+			quit(!met ? "their app did not answer" : way == STRAIGHT ?
+			    "no direct connection, your routers may not allow it" :
+			    "no connection");
+		if (ms - said < (begun ? 200 : 500))
+			continue;
+		said = ms;
+		jitter_count(&played, &lost);
+		rtc_lost(played, lost);
+		if (begun)
+			dprintf(line, "~%d %d %lu %lu\n", level(&spoken), level(&heard), played,
+			    lost);
+		else if (!met)
+			dprintf(line, ".\n");
 	}
 }
 
@@ -539,7 +704,7 @@ spawn(void)
 			close(fd);
 	line = p[1];
 	net_forget();
-	work();
+	way == I2P ? work() : chat();
 	return 0;
 }
 
@@ -559,10 +724,18 @@ call_send(const char *what, const char *more)
 }
 
 const char *
-call_live(int *way)
+call_live(int *direct)
 {
-	*way = direct;
-	return state == TALKING && live ? peer : NULL;
+	*direct = way == STRAIGHT;
+	return state == TALKING && live && quantum && way != RELAY ? peer : NULL;
+}
+
+const char *
+call_screenless(void)
+{
+	return state != TALKING || !live ? "you can only show your screen in a call" :
+	    !quantum ? "a screen can only be shown between two cloves" :
+	    "a screen can't go over the relay. it needs a call over i2p or directly";
 }
 
 static void
@@ -570,10 +743,30 @@ show(void)
 {
 	static const char *const names[] = { "", "calling", "ringing", "connecting",
 		"connecting" };
+	int open = state == RINGING && way != I2P;
 
 	ui_call(asking == START ? wanted : peer, asking ? "asking" : live ? "talking" :
-	    names[state], direct || asking, live ? (long)(time(NULL) - since) : 0,
+	    names[state], asking || (open && relayed == NONE) ? STRAIGHT :
+	    open && relayed == UNKNOWN ? LOOKING : way, live ? (long)(time(NULL) - since) : 0,
 	    !muted, !silenced, you, them, bad);
+}
+
+static void
+stop(void)
+{
+	const struct timespec nap = { 0, 10000000 };
+	int i;
+
+	if (wire >= 0)
+		close(wire);
+	wire = -1;
+	for (i = 0; worker && way != I2P && i < 30 && waitpid(worker, NULL, WNOHANG) != worker; i++)
+		nanosleep(&nap, NULL);
+	if (worker && (way == I2P || i == 30)) {
+		kill(worker, SIGKILL);
+		waitpid(worker, NULL, 0);
+	}
+	worker = 0;
 }
 
 static void
@@ -583,23 +776,58 @@ over(const char *why)
 	(void)net_warm(0);
 	if (*why)
 		ui_note(peer, why);
-	if (wire >= 0)
-		close(wire);
-	wire = -1;
+	stop();
 	waiting = 0;
-	if (worker) {
-		kill(worker, SIGKILL);
-		waitpid(worker, NULL, 0);
-	}
-	worker = 0;
 	state = IDLE;
 	asking = NOTHING;
 	live = muted = silenced = you = them = bad = 0;
 	was = missing = 0;
+	way = caller = quantum = seeking = offered = joined = hurry = sealed = rang = ending = 0;
+	relayed = UNKNOWN;
+	partner = 0;
 	show();
-	*address = *theirs = 0;
+	*address = *theirs = *far = *proof = 0;
 	OPENSSL_cleanse(mykey, KEY);
 	OPENSSL_cleanse(theirkey, KEY);
+	OPENSSL_cleanse(sealkey, KEY);
+	OPENSSL_cleanse(theirseal, KEY);
+	OPENSSL_cleanse(&mine, sizeof mine);
+	OPENSSL_cleanse(&other, sizeof other);
+	OPENSSL_cleanse(&relay, sizeof relay);
+}
+
+static void
+leave(const char *why)
+{
+	if (way == I2P) {
+		signal_peer("end", "");
+	} else if (state == CALLING && !seeking) {
+		jingle_say(peer, "retract", id, "cancel", 0);
+	} else if (state == RINGING) {
+		jingle_say(far, "reject", id, "busy", 0);
+	} else if (state > RINGING) {
+		if (offered || *other.name)
+			jingle_end(far, id, why);
+		jingle_say(far, "finish", id, "success", 0);
+	}
+}
+
+static void
+refuse(const char *why)
+{
+	leave("security-error");
+	over(why);
+}
+
+static void
+timer(int seconds)
+{
+	const struct itimerspec t = { .it_value.tv_sec = seconds };
+
+	if (wire >= 0)
+		close(wire);
+	if ((wire = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC)) >= 0)
+		(void)timerfd_settime(wire, 0, &t, NULL);
 }
 
 static void
@@ -639,8 +867,7 @@ begin(const char *who)
 	strcpy(peer, who);
 	hex(id, r, sizeof r);
 	hex(k, mykey, KEY);
-	snprintf(more, sizeof more, " way='%s' key='%s'",
-	    direct ? "direct" : "i2p", k);
+	snprintf(more, sizeof more, " way='i2p' key='%s'", k);
 	if (!signal_peer("ring", more)) {
 		over("can't call, they need clove and a verified device. "
 		    "verify them first, /verify shows how");
@@ -653,8 +880,56 @@ begin(const char *who)
 		return;
 	}
 	show();
-	ui_note(peer, direct ? "calling directly, /hangup to stop" :
-	    "calling over i2p, /hangup to stop");
+	ui_note(peer, "calling over i2p, /hangup to stop");
+}
+
+static void
+propose(void)
+{
+	seeking = 0;
+	jingle_say(peer, "propose", id, NULL, 0);
+	timer(RINGS);
+	ui_note(peer, way == STRAIGHT ? "calling directly, /hangup to stop" :
+	    "calling over the relay of your server, /hangup to stop");
+}
+
+static void
+seek(void)
+{
+	char domain[256];
+	const char *at = strchr(xmpp_jid, '@');
+
+	snprintf(domain, sizeof domain, "%.*s", at ? (int)strcspn(at + 1, "/") : 0,
+	    at ? at + 1 : "");
+	relayed = UNKNOWN;
+	jingle_ask(domain);
+}
+
+static void
+ring(const char *who, int how)
+{
+	unsigned char r[16];
+	char h[33];
+
+	if (RAND_bytes(r, sizeof r) != 1 || RAND_bytes(sealkey, KEY) != 1)
+		return;
+	r[6] = (r[6] & 15) | 64;
+	r[8] = (r[8] & 63) | 128;
+	hex(h, r, sizeof r);
+	snprintf(id, sizeof id, "%.8s-%.4s-%.4s-%.4s-%s", h, h + 8, h + 12, h + 16, h + 20);
+	strcpy(peer, who);
+	quantum = omemo_caller(who, 1) == 2;
+	way = how;
+	caller = 1;
+	state = CALLING;
+	if (way == RELAY) {
+		seeking = 1;
+		seek();
+		timer(SEEK);
+	} else {
+		propose();
+	}
+	show();
 }
 
 static int
@@ -672,25 +947,36 @@ warn(const char *who, int what)
 }
 
 void
-call_start(const char *who, const char *way)
+call_start(const char *who, const char *how)
 {
 	if (state) {
 		ui_note(peer, "you already have a call, /hangup ends it");
 		return;
 	}
-	if ((strcmp(way, "i2p") && strcmp(way, "direct")) || strlen(who) >= sizeof peer) {
-		ui_note(who, "use: /call name@server i2p, or /call name@server direct");
+	if ((strcmp(how, "i2p") && strcmp(how, "relay") && strcmp(how, "direct")) ||
+	    strlen(who) >= sizeof peer) {
+		ui_note(who, "use: /call name@server i2p, /call name@server relay, or "
+		    "/call name@server direct");
 		return;
 	}
-	if (!strcmp(way, "direct")) {
+	if (!strcmp(how, "i2p")) {
+		way = I2P;
+		quantum = 1;
+		begin(who);
+	} else if (!omemo_caller(who, 1)) {
+		ui_note(who, "can't call, no device of theirs is verified. verify them first, "
+		    "/verify shows how");
+	} else if (!strcmp(how, "direct")) {
 		if (warn(who, START)) {
 			strcpy(wanted, who);
 			show();
 		}
-		return;
+	} else if (!omemo_voices()) {
+		ui_note(who, "a relay only works with a server on the normal internet, and "
+		    "without tor. call over i2p instead");
+	} else {
+		ring(who, RELAY);
 	}
-	direct = 0;
-	begin(who);
 }
 
 static int
@@ -708,28 +994,38 @@ answer(void)
 	if (wire >= 0)
 		close(wire);
 	wire = -1;
-	if (RAND_bytes(mykey, KEY) != 1 || !spawn()) {
-		signal_peer("end", "");
+	if (RAND_bytes(mykey, KEY) != 1 || RAND_bytes(sealkey, KEY) != 1 || !spawn()) {
+		leave("success");
 		over("could not start the call");
 		return;
 	}
+	if (way != I2P)
+		jingle_say(far, "proceed", id, NULL, omemo_device());
 	state = ANSWERED;
 	show();
-	if (direct)
-		dprintf(wire, "go\n");
-	ui_note(peer, direct ? "answered, connecting" :
-	    "answered, connecting can take a minute");
+	ui_note(peer, way == I2P ? "answered, connecting can take a minute" :
+	    "answered, connecting");
 }
 
 void
-call_answer(void)
+call_answer(const char *how)
 {
 	if (!ringing())
 		return;
-	if (!direct)
+	if (way == I2P) {
 		answer();
-	else if (warn(peer, ANSWER))
-		show();
+	} else if (!strcmp(how, "direct") || relayed == NONE) {
+		if (relayed == NONE)
+			ui_note(peer, "your server has no relay, so this call only works directly");
+		if (warn(peer, ANSWER))
+			show();
+	} else if (relayed == UNKNOWN) {
+		hurry = 1;
+		ui_note(peer, "asking your server for a relay, one moment");
+	} else {
+		way = RELAY;
+		answer();
+	}
 }
 
 int
@@ -749,13 +1045,14 @@ call_sure(const char *typed)
 		return !strcmp(rest ? rest + 1 : typed, "no");
 	}
 	if (what == ANSWER) {
-		if (ringing())
+		if (ringing()) {
+			way = STRAIGHT;
 			answer();
+		}
 	} else if (state) {
 		ui_note(peer, "you already have a call, /hangup ends it");
 	} else {
-		direct = 1;
-		begin(wanted);
+		ring(wanted, STRAIGHT);
 	}
 	return 1;
 }
@@ -763,15 +1060,314 @@ call_sure(const char *typed)
 void
 call_end(void)
 {
-	if (!state)
+	if (!state || ending)
 		return;
-	signal_peer("end", "");
+	leave(state == TALKING ? "success" : "cancel");
 	if (state != TALKING) {
 		over(state == RINGING ? "you said no" : "call ended");
 		return;
 	}
 	dprintf(wire, "bye\n");
+	ending = way != I2P;
 	state = ANSWERED;
+}
+
+static int
+give(void)
+{
+	char a[2 * KEY + 1], more[300], *locked = NULL;
+
+	if (quantum) {
+		hex(a, sealkey, KEY);
+		snprintf(more, sizeof more, " print='%s' key='%s'", mine.print, a);
+		offered = signal_peer("seal", more);
+		OPENSSL_cleanse(a, sizeof a);
+		OPENSSL_cleanse(more, sizeof more);
+	} else {
+		locked = omemo_wrap(peer, partner, mine.print);
+		offered = locked != NULL;
+	}
+	if (offered)
+		jingle_offer(far, id, !caller, &mine, locked);
+	free(locked);
+	return offered;
+}
+
+static void
+ways(const struct offer *o)
+{
+	int i;
+
+	for (i = 0; i < o->ways; i++)
+		dprintf(wire, "way %s %lu\n", o->way[i].at, o->way[i].rank);
+}
+
+static void
+progress(void)
+{
+	unsigned char mix[EVP_MAX_MD_SIZE];
+	char key[2 * KEY + 1] = "-";
+	unsigned n = 0;
+
+	if (way == I2P || state != ANSWERED || ending || joined || !*mine.name)
+		return;
+	if (!caller) {
+		if (!*other.name)
+			return;
+		strcpy(mine.part, other.part);
+		strcpy(mine.setup, !strcmp(other.setup, "active") ? "passive" : "active");
+		mine.kind = other.kind;
+		mine.grouped = other.grouped;
+	}
+	if (*other.name && !*proof) {
+		if (time(NULL) - heard_offer > PROVE)
+			refuse("their app can't make post-quantum calls, so nothing was started. "
+			    "/older allows the older encryption with them");
+		return;
+	}
+	if (*other.name && quantum && strcasecmp(proof, other.print)) {
+		refuse("the keys of this call are not the ones they sent. somebody in between "
+		    "tried to listen, nothing was started");
+		return;
+	}
+	if ((!offered && !give()) || !*other.name)
+		return;
+	if (quantum && (!HMAC(EVP_sha256(), caller ? sealkey : theirseal, KEY,
+	    caller ? theirseal : sealkey, KEY, mix, &n) || n != KEY)) {
+		refuse("the keys could not be made");
+		return;
+	}
+	if (quantum)
+		hex(key, mix, KEY);
+	dprintf(wire, "peer %s %s %s %s %d %s\n", other.name, other.pass,
+	    caller ? other.setup : !strcmp(mine.setup, "active") ? "passive" : "active", proof,
+	    other.kind, key);
+	OPENSSL_cleanse(mix, sizeof mix);
+	OPENSSL_cleanse(key, sizeof key);
+	joined = 1;
+	state = TALKING;
+	ways(&other);
+	show();
+}
+
+static void
+hungup(int broken)
+{
+	if (ending)
+		return;
+	jingle_say(far, "finish", id, "success", 0);
+	if (!live) {
+		over(!broken ? "they hung up" : way == STRAIGHT ?
+		    "no direct connection, your routers may not allow it" : "no connection");
+		return;
+	}
+	ending = 1;
+	dprintf(wire, "bye\n");
+}
+
+static void
+proposed(const char *from, const char *full, struct node *c, const char *sid, time_t stamp)
+{
+	static time_t noted;
+	int video, voice = jingle_voice(c, &video), kind = omemo_caller(from, 0);
+
+	if (!kind) {
+		if (omemo_friend(from) && time(NULL) - noted > RINGS) {
+			noted = time(NULL);
+			ui_note(from, "tried to call you. that only works once you verified a "
+			    "device of theirs, /verify shows how");
+		}
+		return;
+	}
+	if (stamp && time(NULL) - stamp > RINGS) {
+		ui_note(from, "missed call");
+		return;
+	}
+	if (!voice || video) {
+		jingle_say(full, "reject", sid, "busy", 0);
+		ui_note(from, "tried to make a video call, clove only has voice");
+		return;
+	}
+	if (way != I2P && state == CALLING && !strcmp(from, peer)) {
+		if (!seeking && strcmp(sid, id) > 0) {
+			jingle_say(full, "reject", sid, "expired", 0);
+			return;
+		}
+		if (!seeking)
+			jingle_say(peer, "retract", id, "expired", 0);
+		over("");
+	}
+	if (state) {
+		jingle_say(full, "reject", sid, "busy", 0);
+		ui_note(from, "tried to call you");
+		return;
+	}
+	strcpy(peer, from);
+	strcpy(far, full);
+	strcpy(id, sid);
+	(void)omemo_caller(from, 1);
+	quantum = kind == 2;
+	caller = 0;
+	way = RELAY;
+	asking = NOTHING;
+	state = RINGING;
+	timer(RINGS);
+	jingle_say(far, "ringing", id, NULL, 0);
+	if (omemo_voices())
+		seek();
+	else
+		relayed = NONE;
+	show();
+	ui_note(from, "is calling you, /answer or /hangup");
+}
+
+void
+call_told(const char *from, const char *full, struct node *c, time_t stamp, int old)
+{
+	const char *what = strchr(c->name, ' ') + 1, *sid = node_attr(c, "id");
+	int ours = state && way != I2P && !strcmp(sid, id);
+
+	if (!jingle_id(sid) || strlen(from) >= sizeof peer || strlen(full) >= sizeof far ||
+	    (!strchr(full, '/') && strcmp(what, "retract")))
+		return;
+	if (old) {
+		if (!omemo_mine(from) && !strcmp(what, "retract") && omemo_caller(from, 0) &&
+		    !node_get(c, PROPOSE " tie-break"))
+			ui_note(from, "missed call");
+	} else if (omemo_mine(from)) {
+		if (ours && state == RINGING && (!strcmp(what, "proceed") ||
+		    !strcmp(what, "accept") || !strcmp(what, "reject")))
+			over(*what == 'r' ? "you said no on another device" :
+			    "answered on another device");
+	} else if (!strcmp(what, "propose")) {
+		proposed(from, full, c, sid, stamp);
+	} else if (!ours || strcmp(from, peer)) {
+		return;
+	} else if (!strcmp(what, "ringing") && state == CALLING && !rang) {
+		rang = 1;
+		ui_note(peer, "it rings on their side");
+	} else if (!strcmp(what, "proceed") && state == CALLING && !seeking) {
+		strcpy(far, full);
+		state = ANSWERED;
+		partner = strtoul(node_attr(node_get(c, JINGLE_DEVICE), "id"), NULL, 10);
+		if (!quantum && !omemo_checked(peer, partner)) {
+			refuse(partner ? "they answered on a device you did not verify, so nothing "
+			    "was started. /verify shows how" : "their app did not say which device "
+			    "it is, so nothing was started. turn encryption on in the chat there");
+			return;
+		}
+		if (wire >= 0)
+			close(wire);
+		wire = -1;
+		if (!spawn()) {
+			leave("success");
+			over("could not start the call");
+			return;
+		}
+		ui_note(peer, "they answered, connecting");
+		show();
+	} else if (!strcmp(what, "reject") && state == CALLING) {
+		over(node_get(c, PROPOSE " tie-break") ? "they are calling you too" : "they said no");
+	} else if (!strcmp(what, "retract") && state == RINGING) {
+		over("missed call");
+	} else if (!strcmp(what, "finish") && state > RINGING && !strcmp(full, far)) {
+		hungup(0);
+	}
+}
+
+void
+call_failed(const char *from, struct node *c)
+{
+	if (state == CALLING && way != I2P && !strcmp(from, peer) &&
+	    !strcmp(node_attr(c, "id"), id) && !strcmp(c->name, PROPOSE " propose"))
+		over("could not reach them");
+}
+
+static void
+opened(struct node *j)
+{
+	struct node *locked;
+	unsigned long device = 0;
+
+	if (!jingle_read(j, &other, &locked)) {
+		memset(&other, 0, sizeof other);
+		offered = 1;
+		refuse("their app wants a kind of call that clove doesn't know");
+	} else if (quantum && locked) {
+		refuse("their app can't make post-quantum calls, so nothing was started. "
+		    "/older allows the older encryption with them");
+	} else if (!quantum && !locked) {
+		refuse("their app did not prove that it is the device you verified, so nothing was "
+		    "started. turn encryption on in the chat there");
+	} else if (locked && (!omemo_unwrap(peer, locked, proof, sizeof proof, &device) ||
+	    (caller && device != partner))) {
+		refuse("this call is not from a device you verified, so nothing was started");
+	} else {
+		if (locked)
+			partner = device;
+		heard_offer = time(NULL);
+		progress();
+	}
+}
+
+static void
+found(int yes)
+{
+	relayed = yes ? FOUND : NONE;
+	if (state == CALLING && seeking) {
+		if (yes) {
+			propose();
+		} else {
+			over("your server has no relay for calls. over i2p or directly still "
+			    "works, but calls will reveal ip when they are direct");
+		}
+	} else if (state == RINGING && way != I2P) {
+		show();
+		if (hurry) {
+			hurry = 0;
+			call_answer("");
+		}
+	}
+}
+
+int
+call_iq(struct node *n)
+{
+	struct node *j = node_get(n, JINGLE " jingle");
+	const char *type = node_attr(n, "type"), *what = node_attr(j, "action");
+	struct offer more;
+	int r = jingle_answer(n, &relay);
+
+	if (r >= 0) {
+		found(r);
+		return 1;
+	}
+	if (way == I2P || state <= RINGING || strcmp(node_attr(n, "from"), far))
+		return 0;
+	if (!strcmp(type, "error") && !strncmp(node_attr(n, "id"), "call-", 5) && !joined && !ending) {
+		leave("success");
+		over("their app refused the call");
+		return 1;
+	}
+	if (!j || strcmp(type, "set") || strcmp(node_attr(j, "sid"), id))
+		return 0;
+	jingle_ack(n);
+	if (ending)
+		return 1;
+	if (!*other.name && (caller ? offered && !strcmp(what, "session-accept") :
+	    !strcmp(what, "session-initiate"))) {
+		opened(j);
+	} else if (!strcmp(what, "transport-info") && jingle_ways(j, &more)) {
+		if (joined)
+			ways(&more);
+		for (r = 0; !joined && *other.name && r < more.ways && other.ways < JINGLE_WAYS; r++)
+			other.way[other.ways++] = more.way[r];
+	} else if (!strcmp(what, "session-terminate")) {
+		hungup(node_get(node_get(j, JINGLE " reason"), JINGLE " connectivity-error") != NULL);
+	} else if (!strcmp(what, "content-add")) {
+		jingle_refuse(far, id, j);
+	}
+	return 1;
 }
 
 static void
@@ -868,7 +1464,6 @@ void
 call_heard(const char *from, unsigned long device, struct node *n)
 {
 	const char *what = node_attr(n, "do"), *a = node_attr(n, "address");
-	const struct itimerspec ring = { .it_value.tv_sec = RING };
 	char s[128];
 
 	if (!strcmp(what, "ring")) {
@@ -880,8 +1475,7 @@ call_heard(const char *from, unsigned long device, struct node *n)
 			return;
 		}
 		a = node_attr(n, "way");
-		if ((strcmp(a, "i2p") && strcmp(a, "direct")) ||
-		    !unhex(theirkey, node_attr(n, "key"), KEY)) {
+		if (strcmp(a, "i2p") || !unhex(theirkey, node_attr(n, "key"), KEY)) {
 			ui_note(from, "tried to call you in a way this version can't do");
 			return;
 		}
@@ -889,23 +1483,33 @@ call_heard(const char *from, unsigned long device, struct node *n)
 		strcpy(id, node_attr(n, "id"));
 		partner = device;
 		state = RINGING;
-		direct = !strcmp(a, "direct");
+		way = I2P;
+		quantum = 1;
 		asking = NOTHING;
-		if ((wire = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC)) >= 0)
-			timerfd_settime(wire, 0, &ring, NULL);
+		timer(RING);
 		show();
-		ui_note(from, direct ? "is calling you directly, /answer or /hangup" :
-		    "is calling you over i2p, /answer or /hangup");
+		ui_note(from, "is calling you over i2p, /answer or /hangup");
 		return;
 	}
 	if (!state || strcmp(from, peer) || strcmp(node_attr(n, "id"), id))
 		return;
-	if (!strcmp(what, "accept") && state == CALLING && !*theirs && plain(a) &&
+	if (!strcmp(what, "seal")) {
+		a = node_attr(n, "print");
+		if (way != I2P && quantum && state == ANSWERED && !sealed && !ending &&
+		    strlen(a) == 95 && !a[strspn(a, "0123456789ABCDEF:")] &&
+		    unhex(theirseal, node_attr(n, "key"), KEY)) {
+			sealed = 1;
+			partner = device;
+			strcpy(proof, a);
+			progress();
+		}
+	} else if (way != I2P && (state != TALKING || device != partner || !quantum ||
+	    !strcmp(what, "end"))) {
+		return;
+	} else if (!strcmp(what, "accept") && state == CALLING && !*theirs && plain(a) &&
 	    unhex(theirkey, node_attr(n, "key"), KEY)) {
 		partner = device;
 		strcpy(theirs, a);
-		if (direct)
-			dprintf(wire, "go\n");
 		ui_note(peer, "they answered, connecting");
 		introduce();
 		show();
@@ -943,7 +1547,7 @@ void
 call_tick(void)
 {
 	static char s[ADDRESS + 100];
-	char text[128], *end;
+	char text[200], *end;
 	unsigned long all, gone;
 	ssize_t got;
 	long seconds;
@@ -952,22 +1556,41 @@ call_tick(void)
 		over("missed call");
 		return;
 	}
+	if (state == CALLING && way != I2P) {
+		if (seeking) {
+			found(0);
+		} else {
+			leave("");
+			over("they did not answer");
+		}
+		return;
+	}
 	got = read(wire, s + waiting, sizeof s - 1 - waiting);
 	if (got <= 0) {
-		signal_peer("end", "");
+		leave("connectivity-error");
 		over("the call broke");
 		return;
 	}
 	s[waiting += got] = 0;
 	while ((end = strchr(s, '\n'))) {
 		*end++ = 0;
-		if (*s == '=' && plain(s + 1)) {
+		if (*s == '=' && way != I2P) {
+			mine.ways = mine.grouped = 1;
+			mine.kind = 111;
+			strcpy(mine.setup, "actpass");
+			strcpy(mine.part, "0");
+			if (sscanf(s + 1, "%259s %259s %99s %31s %*s %lu %lu", mine.name, mine.pass,
+			    mine.print, mine.way[0].at, &mine.way[0].rank, &mine.voice) == 6)
+				progress();
+		} else if (*s == '.') {
+			progress();
+		} else if (*s == '=' && plain(s + 1)) {
 			strcpy(address, s + 1);
 			introduce();
 		} else if (*s == '+') {
 			since = time(NULL);
 			live = 1;
-			if (!direct)
+			if (way == I2P)
 				(void)net_warm(1);
 			dprintf(wire, "mic %d\n", !muted);
 			show();
@@ -984,6 +1607,8 @@ call_tick(void)
 			show();
 		} else if (*s == '-') {
 			if (sscanf(s + 1, "%lu %lu", &all, &gone) == 2) {
+				if (way != I2P && !ending)
+					leave("success");
 				seconds = time(NULL) - since;
 				if (all)
 					snprintf(text, sizeof text, "call ended, %ld:%02ld, "
@@ -991,11 +1616,11 @@ call_tick(void)
 					    seconds % 60, 100 * gone / all);
 				else
 					snprintf(text, sizeof text, "call ended before it "
-					    "connected%s", direct ? ". a call over i2p still "
-					    "works" : "");
+					    "connected");
 			} else {
-				signal_peer("end", "");
-				snprintf(text, sizeof text, "call ended: %.100s", s + 1);
+				if (!ending)
+					leave("connectivity-error");
+				snprintf(text, sizeof text, "call ended: %.160s", s + 1);
 			}
 			over(text);
 			return;

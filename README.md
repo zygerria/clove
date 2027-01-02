@@ -3,7 +3,7 @@
 <p align="center">private xmpp chat and voice calls in your terminal, over i2p, tor or clearnet.</p>
 <p align="center"><a href="#install">install</a> · <a href="#your-first-chat">your first chat</a> · <a href="#before-you-rely-on-it">before you rely on it</a></p>
 
-![clove: a chat with profile pictures and a photo, an incoming call, and a look through the themes](docs/demo.gif)
+![clove: a chat with profile pictures and a photo, a voice message, a call, and a look through the themes](docs/demo.gif)
 
 <p align="center"><sub>the real program with made-up friends. pictures are this sharp in terminals like kitty and foot, or on x11 with ueberzugpp. elsewhere they are blocks of colour, and people get a box with their first letter.</sub></p>
 
@@ -33,6 +33,8 @@ clove does it differently. calls go over [i2p](https://i2pd.website), so neither
 - a status and a small profile, if you want one. nobody sees when you are online unless you let them
 - the mouse for nearly everything, or your own keys if you never want to touch it
 - a sealed off screen: the part that draws text and pictures from other people has no network and can't write files, so a bad picture has a hard time doing any harm
+
+![recording a voice message in clove, above a chat with a photo and a pinned message](docs/demo.png)
 
 and 14 themes. one of them uses the colours your terminal already has.
 

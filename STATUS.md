@@ -19,6 +19,10 @@ everything it does, and what you should know before you rely on it. how to insta
 - the same with `new people` on wait: what you write goes out by itself once you verified them. right click it, or `/unsend`, to take it back. in groups it is still not sent
 - delete a message for both sides: right click it, or `/unsend` for the last one
 - messages can disappear after a time you choose, `timer for new chats` in `/settings` does it by itself for everybody you verify from then on. saving them is off until you turn it on
+- voice messages: `ctrl+r` or `/record` starts, again sends it, `ctrl+x` or `/record off` throws it away. ten minutes at most. it is never on your disk unless it is encrypted, and it goes out like any other file, so other apps can play it. locking or a call stops the recording and keeps it, nothing is sent until you say so. not in public groups
+- forward a message or a file to another chat: right click it, `/forward`, or `f` after esc. a file is not sent to the server again, they get the same address. clove doesn't say who wrote it. if the other chat is not encrypted it asks first, files never go into a public group
+- in a group, your name stands out when somebody writes it or answers you, and the chat shows an `@`. `@` and tab completes their names. `/mute names` keeps a group quiet until somebody writes yours. in a public group only the name you chose there counts
+- pin chats to the top of the list with `/pin`, and messages to the top of a chat: right click them, or `p` after esc. `/pins` lists them. only you see that. a pinned message is gone after a restart if you don't save messages, and a timer still takes it away
 - blocking, muting, your own names for people, profile names and pictures
 - a profile picture is looked up when you open the chat, for everybody you wrote to or accepted, verified or not. it is kept in the encrypted account file, so nobody is asked when clove starts
 - full name, website and email in `/settings`, all empty until you fill them in. `/profile` shows what somebody made public. what you saved with another app stays, clove only changes the field you changed
@@ -96,6 +100,7 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - showing a real screen to somebody else. mpv was tried with made-up pictures, everything around it with made-up screens and connections
 - sharp pictures in a real kitty, ghostty, foot, wezterm, konsole or contour, only decoded with another program
 - deleting a message in monocles from here, or the other way round
+- a voice message from a real microphone, and playing one in another app. ffmpeg opens them, and everything else was tried with made-up sound
 
 ## good to know
 
@@ -105,6 +110,7 @@ chat, groups, files and calls were used over real i2p. chat, files and a group w
 - a link with keys is only as safe as the way it came. whoever carries it could swap the keys, so give it in person or over another app you trust. gajim and dino open it, but don't read the keys, friends there compare them by hand.
 - a link from clove holds the post-quantum and the older key. if a friend has a post-quantum device and their link only the older key, nothing goes out until you verify the post-quantum one.
 - if somebody had post-quantum keys and they are gone, clove goes on with normal omemo and says so. a server can force that by hiding the keys. for somebody you didn't verify their server could always read along with a device of its own, only `/verify` rules that out. for somebody verified, or if a key of theirs changed, clove asks first. if no keys are left at all, clove can't know if they use another app now or if a server hides them to read along. it says so and waits, and only `/plain` lets the message go. ask them some other way first. for somebody new nobody can tell the difference between an app without encryption and a server that hides their keys either.
+- a forwarded file is still the same file on the server it was sent to first. that server can see that somebody else fetches it too, and if it deletes the file, it is gone for everybody. what was hidden in a photo somebody else sent you is still in it when you forward it.
 - a file in a chat without encryption can be opened by everybody who has its address, also by both servers.
 - without encryption both servers can read, keep and change what you both write, or write something in their name. the same goes for files, edits, deleting and reactions there. in private groups nothing goes out or is shown without encryption.
 - people clove already knew before it could do that, and those you stopped trusting, still get nothing until you verify them.

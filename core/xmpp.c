@@ -504,9 +504,9 @@ xmpp_parse(const char *s, size_t len)
 }
 
 int
-xmpp_wait(int other, int file, int call, int share)
+xmpp_wait(int other, int file, int call, int share, int voice)
 {
-	struct pollfd p[5];
+	struct pollfd p[6];
 	int n, flags;
 
 	handled();
@@ -522,11 +522,12 @@ xmpp_wait(int other, int file, int call, int share)
 		p[2].fd = file;
 		p[3].fd = call;
 		p[4].fd = share;
-		for (n = 0; n < 5; n++) {
+		p[5].fd = voice;
+		for (n = 0; n < 6; n++) {
 			p[n].events = POLLIN;
 			p[n].revents = 0;
 		}
-		n = poll(p, 5, SSL_pending(ssl) ? 0 : 60000);
+		n = poll(p, 6, SSL_pending(ssl) ? 0 : 60000);
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (n > 0 && p[1].revents)
@@ -537,6 +538,8 @@ xmpp_wait(int other, int file, int call, int share)
 			return 5;
 		if (n > 0 && p[4].revents)
 			return 6;
+		if (n > 0 && p[5].revents)
+			return 7;
 		if (n < 0 || (!n && !SSL_pending(ssl))) {
 			if (n < 0 || !nudge())
 				return fail("no answer from the server");

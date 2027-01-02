@@ -25,6 +25,8 @@ clove does it differently. calls go over [i2p](https://i2pd.website), so neither
 - your friends' faces in the list of chats and next to what they write, like in any texting app. clove keeps them in your encrypted account file and asks for new ones when you open a chat, not every time it starts
 - show your screen in a call, with the sound of one program or all of them, never the call itself. clove asks what they should see and hear first, and it stops when you hang up or lock
 - a button in a call that mutes the other person, only for you. they aren't told
+- voice messages: `ctrl+r`, talk, `ctrl+r` again. they never touch your disk unless they are encrypted, and other apps can play them
+- pin the chats and messages you keep looking for, pass things on to another chat, and mute a group until somebody writes your name
 - files, and pictures right in the chat. jpg, png and webp photos lose the place and time hidden in them first
 - public groups too. they are the one thing that isn't encrypted, and clove tells you so before you go in
 - a lock for when you get up, and two chats side by side when there is room

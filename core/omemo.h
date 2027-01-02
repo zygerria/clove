@@ -6,7 +6,7 @@
 #include "xmpp.h"
 
 enum { UI_MINE = 1, UI_UNVERIFIED = 2, UI_CLASSIC = 4, UI_OLD = 8,
-	UI_EDITED = 16, UI_OPEN = 32 };
+	UI_EDITED = 16, UI_OPEN = 32, UI_NAMED = 64, UI_PINNED = 128 };
 
 void ui_message(const char *chat, const char *who, unsigned long number,
     int flags, const char *text);

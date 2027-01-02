@@ -28,6 +28,7 @@
 #include "sound.h"
 #include "store.h"
 #include "text.h"
+#include "voice.h"
 #include "xmpp.h"
 
 enum { LINKS = 256, HISTORY = 500, TIMED = 2000, EARLY = 256, PANES = 14, CALM = 700 };
@@ -1017,7 +1018,7 @@ static void
 trim(void)
 {
 	static const char *const keep[] = { "name", "domain", "host", "pass", "plain", "route", "stun",
-		"name/", "nick/", "mute/", "away/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "clear/", "older/", "room/", "share/",
+		"name/", "nick/", "mute/", "away/", "pin/", "new/", "block/", "timer/", "due/", "ok/", "pair/", "clear/", "older/", "room/", "share/",
 		"open/", "log/",
 		"pq/key/", "o2/key/", "o0/key/" };
 	const char *k = NULL, *next;
@@ -1189,6 +1190,8 @@ remember(const char *chat, const char *who, int flags, const char *text)
 	if (!(s = malloc(n)))
 		return;
 	if (k)
+		flags |= atoi(strchr(store_text(k), '\t') + 1 + strlen(head)) & UI_PINNED;
+	if (k)
 		snprintf(s, n, "%.*s\t%s%d\t%s", (int)strcspn(store_text(k), "\t"),
 		    store_text(k), head, flags, text);
 	else
@@ -1200,6 +1203,36 @@ remember(const char *chat, const char *who, int flags, const char *text)
 	forget(prefix, HISTORY);
 	if (!store_save())
 		puts(store_error);
+}
+
+static void
+mark(char *chat, int on)
+{
+	char key[256], prefix[256], head[1024], *who = strchr(chat, '\t'), *s;
+	const char *k, *old, *p;
+	size_t n = 0;
+
+	if (!who)
+		return;
+	*who++ = 0;
+	for (p = who; *p; p++)
+		n += *p == '\t';
+	if (n != 2)
+		return;
+	if (snprintf(prefix, sizeof prefix, "log/%s/", chat) >= (int)sizeof prefix ||
+	    snprintf(head, sizeof head, "%s\t", who) >= (int)sizeof head || !(k = saved(prefix, head)))
+		return;
+	old = store_text(k);
+	n = strcspn(old, "\t") + 1 + strlen(head);
+	if (!(s = malloc(strlen(old) + 16)))
+		return;
+	sprintf(s, "%.*s%d%s", (int)n, old, (atoi(old + n) & ~UI_PINNED) | (on ? UI_PINNED : 0),
+	    strchr(old + n, '\t'));
+	snprintf(key, sizeof key, "%s", k);
+	if (!save(key, s) || !store_save())
+		puts(store_error);
+	OPENSSL_cleanse(s, strlen(s));
+	free(s);
 }
 
 static void
@@ -1354,6 +1387,19 @@ befriend(const char *who)
 }
 
 static void
+forward(const char *to, unsigned long n)
+{
+	if (!n || n > linked || linked - n >= LINKS || !links[n % LINKS]) {
+		puts("no file with that number");
+		return;
+	}
+	befriend(to);
+	owe(to, "2");
+	if (!omemo_send(to, links[n % LINKS]))
+		puts("not sent, that is no address");
+}
+
+static void
 share(const char *who, int on)
 {
 	char key[256], *s;
@@ -1488,13 +1534,54 @@ allow(const char *who)
 		printf("?\t%s\t0\n", who);
 }
 
+static int
+part(const unsigned char *s)
+{
+	return isalnum(*s) || (*s >= 0xc3 && *s < 0xe2);
+}
+
+static int
+spoken(const char *text, size_t len, const char *name)
+{
+	size_t n = strlen(name), i, back;
+
+	for (i = 0; n && i + n <= len; i++) {
+		for (back = i; back && (text[--back] & 0xc0) == 0x80; )
+			;
+		if (!strncasecmp(text + i, name, n) && (!i || !part((const unsigned char *)text + back)) &&
+		    (i + n == len || !part((const unsigned char *)text + i + n)))
+			return 1;
+	}
+	return 0;
+}
+
+static int
+called(const char *chat, const char *text)
+{
+	char key[256];
+	const char *names[2] = { store_text("name"), store_text("nick") };
+	size_t n, i;
+
+	if (omemo_room(chat) == 2 && snprintf(key, sizeof key, "open/%s", chat) < (int)sizeof key)
+		names[0] = names[1] = *store_text(key) ? store_text(key) + 1 : "";
+	for (;; text += n + 1) {
+		n = strcspn(text, "\n");
+		for (i = 0; i < 2; i++)
+			if (*text != '>' ? spoken(text, n, names[i]) : *names[i] && n > 2 &&
+			    !strncasecmp(text + 2, names[i], strlen(names[i])) && text[2 + strlen(names[i])] == ':')
+				return 1;
+		if (!text[n])
+			return 0;
+	}
+}
+
 static void
-bell(const char *chat)
+bell(const char *chat, int named)
 {
 	char key[256];
 
 	snprintf(key, sizeof key, "mute/%s", chat ? chat : "");
-	if (!screen_locked || (chat && (rung || *store_text(key) ||
+	if (!screen_locked || (chat && (rung || (*store_text(key) && (!named || *store_text(key) != '2')) ||
 	    !strcmp(store_text("notify"), "off"))))
 		return;
 	rung |= chat != NULL;
@@ -1534,6 +1621,8 @@ ui_message(const char *chat, const char *who, unsigned long number, int flags,
 	if (deleted(chat, who, flags & UI_MINE, *omemo_fix ? omemo_fix : omemo_id))
 		return;
 	flags |= *omemo_fix ? UI_EDITED : 0;
+	if (who && !(flags & (UI_MINE | UI_OLD)) && called(chat, text))
+		flags |= UI_NAMED;
 	if (flags & UI_MINE) {
 		if (!(flags & UI_UNVERIFIED))
 			allow(chat);
@@ -1541,7 +1630,7 @@ ui_message(const char *chat, const char *who, unsigned long number, int flags,
 		if (screen_on)
 			printf("?\t%s\t1\n", chat);
 	} else if (!(flags & UI_OLD))
-		bell(chat);
+		bell(chat, flags & UI_NAMED);
 	remember(chat, who, flags, text);
 	if (omemo_timer)
 		countdown(chat, who, flags);
@@ -1638,11 +1727,25 @@ ui_note(const char *chat, const char *text)
 	putchar('\n');
 }
 
+static void
+alias(const char *chat)
+{
+	char key[256];
+
+	if (!screen_on || snprintf(key, sizeof key, "open/%s", chat) >= (int)sizeof key ||
+	    !*store_text(key))
+		return;
+	printf("#\t%s\t", chat);
+	clean(store_text(key) + 1);
+	putchar('\n');
+}
+
 void
 ui_group(const char *chat, int open)
 {
 	if (screen_on)
 		printf("c\t%s\t%d\n", chat, 1 + open);
+	alias(chat);
 }
 
 void
@@ -1672,7 +1775,7 @@ ui_call(const char *chat, const char *what, int direct, long seconds, int mic, i
 	was = mic;
 	sounded = voice;
 	if (!strcmp(what, "ringing"))
-		bell(NULL);
+		bell(NULL, 0);
 	if (screen_on)
 		printf("v\t%s\t%s\t%d\t%ld\t%d\t%d\t%d\t%d\t%d\n", chat, what, direct, seconds,
 		    mic, voice, you, them, lost);
@@ -1688,6 +1791,20 @@ ui_share(const char *chat, const char *state, const char *what, const char *hear
 	putchar('\t');
 	clean(!strcmp(hear, "*") ? "everything" : hear);
 	printf("\t%d\t%d\t%d\t%d\t%d\t%d\n", n[0], n[1], n[2], n[3], n[4], n[5]);
+}
+
+void
+ui_voice(const char *chat, const char *state, long seconds, int level)
+{
+	static int was;
+
+	if (!strcmp(state, "starting"))
+		was = 0;
+	if (screen_on)
+		printf("&\t%s\t%s\t%ld\t%d\n", chat, state, seconds, level);
+	else if (!strcmp(state, "recording") && !was)
+		ui_note(chat, "recording, /record sends it, /record off throws it away");
+	was |= !strcmp(state, "recording");
 }
 
 void
@@ -1812,7 +1929,7 @@ contacts(const char *addr)
 	while ((k = store_next("name/", k)))
 		printf("a\t%s\t%s\n", k + 5, store_text(k));
 	while ((k = store_next("mute/", k)))
-		printf("u\t%s\n", k + 5);
+		printf("u\t%s\t%s\n", k + 5, store_text(k));
 	while ((k = store_next("nick/", k))) {
 		printf("b\t%s\t", k + 5);
 		clean(store_text(k));
@@ -1835,6 +1952,10 @@ contacts(const char *addr)
 	recall();
 	while ((k = store_next("new/", k)))
 		printf("+\t%s\t%s\n", k + 4, store_text(k));
+	while ((k = store_next("open/", k)))
+		alias(k + 5);
+	while ((k = store_next("pin/", k)))
+		printf("^\t%s\t%s\n", k + 4, store_text(k));
 	while ((k = store_next("away/", k)))
 		printf("-\t%s\n", k + 5);
 	for (i = 0; i < (int)(sizeof options / sizeof *options); i++)
@@ -1864,6 +1985,7 @@ queued(void)
 	if (*owed)
 		owe(owed, "");
 	*owed = 0;
+	voice_flush();
 	if (screen_on && omemo_waiting() != last)
 		printf("w\t%d\n", last = omemo_waiting());
 }
@@ -2200,12 +2322,13 @@ ready(const char *who, char *text)
 static int
 arrange(char *line)
 {
-	char key[2048], *who = strchr(line, ' '), *text, *rest;
+	char key[2048], *who = strchr(line, ' '), *text, *rest, c;
 
 	who = who ? who + 1 : line + strlen(line);
 	if (!strcmp(line, "/lock")) {
 		rung = 0;
 		share_stop("locked, so the screen is not shown anymore");
+		voice_keep();
 		screen_lock();
 		if (!screen_locked)
 			puts("could not lock the screen\nf");
@@ -2239,10 +2362,17 @@ arrange(char *line)
 		puts(screen_run(copier, NULL, who) ? "copied" : "could not copy, "
 		    "that needs xclip, or wl-clipboard on wayland");
 	} else if (!strncmp(line, "/mute ", 6) || !strncmp(line, "/unmute ", 8) ||
-	    !strncmp(line, "/close ", 7) || !strncmp(line, "/reopen ", 8)) {
-		snprintf(key, sizeof key, "%s/%s", strchr("mu", line[1]) ? "mute" : "away", who);
-		if (strlen(key) > 255 || !save(key, strchr("mc", line[1]) ? "1" : "") || !store_save())
+	    !strncmp(line, "/close ", 7) || !strncmp(line, "/reopen ", 8) ||
+	    !strncmp(line, "/pin ", 5) || !strncmp(line, "/unpin ", 7)) {
+		if ((text = strchr(who, ' ')))
+			*text++ = 0;
+		c = line[1] == 'u' ? line[3] : line[1];
+		snprintf(key, sizeof key, "%s/%s", c == 'm' ? "mute" : c == 'p' ? "pin" : "away", who);
+		if (strlen(key) > 255 || !save(key, strchr("mcp", line[1]) ? text ? text : "1" : "") ||
+		    !store_save())
 			puts("could not save that");
+	} else if (!strncmp(line, "/mark ", 6) || !strncmp(line, "/unmark ", 8)) {
+		mark(who, line[1] == 'm');
 	} else if (!strncmp(line, "/clear ", 7)) {
 		omemo_drop(who, 0);
 		snprintf(key, sizeof key, "log/%s/", who);
@@ -2409,6 +2539,7 @@ ruin(void)
 	if (place(path, sizeof path))
 		burn(path);
 	call_end();
+	(void)voice_stop();
 	file_stop();
 	screen_run(stopper, NULL, "");
 	fflush(stdout);
@@ -2457,6 +2588,7 @@ command(void)
 {
 	static char line[65536];
 	char *who = line, *rest, key[256];
+	const char *to;
 	int c;
 
 	if (filming)
@@ -2485,8 +2617,11 @@ command(void)
 		return 1;
 	for (rest = line; screen_on && *line != '/' && (rest = strchr(rest, '\v')); )
 		*rest = '\n';
-	if (strncmp(line, "/seen ", 6) && call_sure(line))
+	if (strncmp(line, "/seen ", 6) && call_sure(line)) {
+		if (!strcmp(line, "/yes"))
+			voice_keep();
 		return 1;
+	}
 	if (!strcmp(line, "/delete"))
 		return !(gone = 1);
 	if (!strcmp(line, "/status") || !strncmp(line, "/status ", 8)) {
@@ -2556,16 +2691,29 @@ command(void)
 		if (snprintf(key, sizeof key, "new/%s", who) < (int)sizeof key && *store_text(key) &&
 		    (!save(key, "") || !store_save()))
 			puts(store_error);
-	} else if ((!strncmp(line, "/timer ", 7) || !strncmp(line, "/send ", 6)) &&
+	} else if ((!strncmp(line, "/timer ", 7) || !strncmp(line, "/send ", 6) ||
+	    !strncmp(line, "/record ", 8) || !strncmp(line, "/forward ", 9)) &&
 	    omemo_room(who) == 2)
 		ui_note(who, "not in a public group. nothing disappears there, and a file could "
 		    "be opened by everybody");
 	else if (!strncmp(line, "/timer ", 7) && strchr(who, '@'))
 		timer(who, rest ? rest : "");
-	else if (!strncmp(line, "/call ", 6))
+	else if (!strncmp(line, "/call ", 6)) {
+		voice_keep();
 		call_start(who, rest ? rest : "");
-	else if (!strcmp(line, "/answer"))
+	} else if (!strcmp(line, "/answer")) {
+		voice_keep();
 		call_answer();
+	}
+	else if (!strcmp(line, "/record") || !strcmp(line, "/record off")) {
+		if ((to = voice_end(!*who))) {
+			befriend(to);
+			owe(to, "2");
+		}
+	} else if (!strncmp(line, "/record ", 8) && strchr(who, '@'))
+		voice_start(who);
+	else if (!strncmp(line, "/forward ", 9) && rest)
+		forward(who, strtoul(rest, NULL, 10));
 	else if (!strcmp(line, "/hangup"))
 		call_end();
 	else if (!strcmp(line, "/mic"))
@@ -2609,7 +2757,8 @@ command(void)
 		    "/leave group@server, "
 		    "/members group@server, /invite group@server name@server, "
 		    "/remove group@server name@server, "
-		    "/send name@server file, /get number, /view number, /stop, "
+		    "/send name@server file, /get number, /view number, /forward name@server number, /stop, "
+		    "/record name@server, /record, /record off, "
 		    "/account name, /accept name@server, /backup, "
 		    "/call name@server i2p, /call name@server direct, "
 		    "/answer, /hangup, /mic, /voice, /screen, /watch, /stream, /stun address:port, /delete");
@@ -2621,7 +2770,7 @@ command(void)
 static int
 idle(int seconds, int done)
 {
-	struct pollfd p[5];
+	struct pollfd p[6];
 	time_t end = time(NULL) + seconds, now = 0;
 	int i;
 
@@ -2632,11 +2781,12 @@ idle(int seconds, int done)
 		p[2].fd = file_fd();
 		p[3].fd = call_fd();
 		p[4].fd = share_fd();
-		for (i = 0; i < 5; i++) {
+		p[5].fd = voice_fd();
+		for (i = 0; i < 6; i++) {
 			p[i].events = POLLIN;
 			p[i].revents = 0;
 		}
-		if (poll(p, 5, done >= 0 ? -1 : (end - now) * 1000) <= 0)
+		if (poll(p, 6, done >= 0 ? -1 : (end - now) * 1000) <= 0)
 			continue;
 		if (p[0].revents) {
 			if (!command())
@@ -2647,6 +2797,8 @@ idle(int seconds, int done)
 			call_tick();
 		} else if (p[4].revents) {
 			share_tick();
+		} else if (p[5].revents) {
+			voice_tick();
 		} else if (p[1].revents) {
 			return 1;
 		}
@@ -2709,6 +2861,8 @@ static int
 bye(void)
 {
 	screen_run(stopper, NULL, "");
+	if (voice_stop())
+		puts("your voice message was not sent, it is gone");
 	file_stop();
 	if (omemo_waiting())
 		printf("%d not sent yet, kept for next time\n", omemo_waiting());
@@ -2800,7 +2954,7 @@ run(int plain)
 				omemo_start();
 				file_again();
 			}
-			while ((what = xmpp_wait(0, file_fd(), call_fd(), share_fd()))) {
+			while ((what = xmpp_wait(0, file_fd(), call_fd(), share_fd(), voice_fd()))) {
 				if (what == 2 && !command())
 					break;
 				if (what == 4)
@@ -2809,6 +2963,8 @@ run(int plain)
 					call_tick();
 				if (what == 6)
 					share_tick();
+				if (what == 7)
+					voice_tick();
 				omemo_tick();
 				queued();
 				if (what != 1)

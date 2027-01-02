@@ -28,7 +28,7 @@ void xmpp_stanza(const char *fmt, ...);
 char *xmpp_escape(const char *s);
 struct node *xmpp_next(void);
 struct node *xmpp_parse(const char *s, size_t len);
-int xmpp_wait(int other, int file, int call, int share);
+int xmpp_wait(int other, int file, int call, int share, int voice);
 int xmpp_delete(void);
 size_t xmpp_blur(size_t n, size_t step);
 int xmpp_unbase64(const char *in, unsigned char *out, int size);

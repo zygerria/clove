@@ -142,7 +142,7 @@ enum Kind {
     Me,
 }
 
-fn marks(l: &Entry, me: Option<&str>) -> (String, Vec<(Range<usize>, Kind)>) {
+fn marks(l: &Entry, me: &[&str]) -> (String, Vec<(Range<usize>, Kind)>) {
     let mut out = Vec::new();
     let mut s = String::new();
     if !l.warn.is_empty() {
@@ -214,8 +214,8 @@ fn marks(l: &Entry, me: Option<&str>) -> (String, Vec<(Range<usize>, Kind)>) {
                 }
             }
         }
-        if let Some(me) = me.filter(|m| !m.is_empty()) {
-            for (i, _) in line.match_indices(me) {
+        for me in me.iter().filter(|m| !m.is_empty()) {
+            for (i, _) in line.to_ascii_lowercase().match_indices(&me.to_ascii_lowercase()) {
                 let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
                 if edge(line[..i].chars().next_back()) && edge(line[i + me.len()..].chars().next()) {
                     out.push((start + at + i..start + at + i + me.len(), Kind::Me));
@@ -241,7 +241,7 @@ fn held<W: Write>(app: &App<W>, i: usize, end: usize) -> Range<usize> {
 pub fn taken<W: Write>(app: &App<W>) -> String {
     let Some((a, b)) = app.held() else { return String::new() };
     let part = |i: usize| {
-        let (text, marks) = marks(app.chats[app.at].lines.get(i)?, None);
+        let (text, marks) = marks(app.chats[app.at].lines.get(i)?, &[]);
         let body = marks.iter().find(|m| m.1 == Kind::Warn).map_or(0, |m| m.0.end);
         let end = marks.iter().find(|m| m.1 == Kind::State).map_or(text.len(), |m| m.0.start);
         let r = held(app, i, end);
@@ -255,7 +255,7 @@ pub fn place<W: Write>(app: &App<W>, x: u16, y: u16) -> Option<(usize, usize, us
     let (area, rows) = &app.seen;
     let up = area.bottom().saturating_sub(y.saturating_add(1)) as usize;
     let (i, r) = rows.get(up.min(rows.len().checked_sub(1)?))?;
-    let (text, _) = marks(app.chats[app.at].lines.get(*i)?, None);
+    let (text, _) = marks(app.chats[app.at].lines.get(*i)?, &[]);
     let col = (x.saturating_sub(area.x) as usize).checked_sub(side(area.width as usize));
     let (mut at, mut used) = (r.start, 0);
     for c in text.get(r.clone())?.chars() {
@@ -298,7 +298,7 @@ pub fn height(c: &Chat, i: usize, fit: Fit) -> usize {
     let (l, width) = (&c.lines[i], fit.width);
     let head = !l.note && (side(width) == 0 || !same(c, i));
     let gap = side(width) > 0 && i > 0 && !same(c, i) && !fit.tight;
-    wrap(&marks(l, None).0, room(fit)).len() + head as usize + gap as usize + l.fresh as usize + art(l, width)
+    wrap(&marks(l, &[]).0, room(fit)).len() + head as usize + gap as usize + l.fresh as usize + art(l, width)
 }
 
 pub fn tops(c: &Chat, fit: Fit) -> Vec<usize> {
@@ -382,7 +382,7 @@ fn paint<W: Write>(app: &App<W>, i: usize, fit: Fit) -> Vec<Row> {
     let l = &c.lines[i];
     let (name, shade) = if l.mine { ("you", t.accent) } else { (app.name(&l.who), color(t, &l.who)) };
     let pad = side(width);
-    let (text, marks) = marks(l, (c.group && !l.mine).then(|| short(&app.me)));
+    let (text, marks) = marks(l, &if c.group && !l.mine { app.mine(c) } else { Vec::new() });
     let urls: Vec<&Range<usize>> = marks.iter().filter(|m| m.1 == Kind::Link).map(|m| &m.0).collect();
     let held = held(app, i, text.len());
     let mut rows = Vec::new();
@@ -608,9 +608,11 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
     for (i, c) in app.chats.iter().enumerate().skip(skip) {
         let on = i == app.at;
         let calls = app.call.as_ref().is_some_and(|v| v.who == c.name);
-        let sign = if calls { "♪ " } else if c.group && !letters { "# " } else { "" };
-        let count = if c.unread > 0 { format!(" {} ", c.unread) } else { String::new() };
-        let badge = Span::from(count.clone()).reversed().fg(if c.muted { t.dim } else { t.accent });
+        let sign = if calls { "♪ " } else if c.pin > 0 { "^ " } else if c.group && !letters { "# " } else { "" };
+        let named = c.called > 0 && (!c.muted || c.names);
+        let count = if named { format!(" @ {} ", c.unread) } else if c.unread > 0 { format!(" {} ", c.unread) } else { String::new() };
+        let quiet = c.muted && !named;
+        let badge = Span::from(count.clone()).reversed().fg(if quiet { t.dim } else { t.accent });
         let number = if (1..10).contains(&i) { i.to_string() } else { " ".into() };
         let time = match c.lines.last() {
             Some(l) if high > 1 && (l.day.is_empty() || date(&l.day) == newest) => l.time.clone(),
@@ -623,7 +625,7 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
         let name = Span::from(format!("{name}{gap}"));
         let name = match () {
             _ if on || calls => name.fg(t.accent).bold(),
-            _ if c.muted => name.fg(t.dim),
+            _ if quiet => name.fg(t.dim),
             _ if c.unread > 0 => name.bold(),
             _ => name,
         };
@@ -655,7 +657,7 @@ fn list<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
         let gap = " ".repeat(width.saturating_sub(pad + text.width() + count.len()));
         let text = Span::from(format!("{text}{gap}"));
         let mut row = mark(1);
-        row.extend([if c.unread > 0 && !c.muted { text } else { text.fg(t.dim) }, badge]);
+        row.extend([if c.unread > 0 && !quiet { text } else { text.fg(t.dim) }, badge]);
         lines.push(back(Line::from(row)));
         lines.extend((high > 2).then(Line::default));
     }
@@ -819,6 +821,44 @@ fn calling<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, panel: bool) {
     } else {
         button(f, &mut app.buttons, tint, &mut spot.clone(), voice, "/voice");
     }
+}
+
+fn recording<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
+    let Some(r) = app.record.as_ref().filter(|_| area.height > 2) else { return };
+    let t = &look(app);
+    let title = if area.width < 62 { "ctrl+r send, ctrl+x drop" } else { "voice message" };
+    let block = frame(t, title.into(), true);
+    let mut inside = block.inner(area);
+    wipe(f, t, area);
+    f.render_widget(block, area);
+    let time = format!("{}:{:02}", r.seconds / 60, r.seconds % 60);
+    let about = match r.state.as_str() {
+        "starting" => "opening the microphone",
+        "kept" => "not sent yet",
+        _ => "recording",
+    };
+    let name = cut(app.name(&r.who), 24);
+    let first = Line::from(vec![Span::from(format!(" to {name}  ")).fg(t.accent).bold(), time.into(), format!("  {about}").fg(t.dim)]);
+    let all = [("throw away", "/record off", "ctrl+x", fill(t.warn)), ("send", "/record", "ctrl+r", fill(t.accent))];
+    if inside.height > 2 {
+        let mut right = inside;
+        for (text, line, key, look) in all {
+            let text = format!("{key} {text}");
+            let wide = text.width() as u16 + 4;
+            pill(f, &mut app.buttons, look, Rect { x: right.right().saturating_sub(wide), width: wide, height: 3, ..right }, &text, line);
+            right.width = right.width.saturating_sub(wide + 2);
+        }
+        inside.width = right.width;
+        let rows = wave(&r.wave, (inside.width as usize).saturating_sub(2).min(WAVE), t.accent).map(|w| Line::from([vec![" ".into()], w].concat()));
+        f.render_widget(Paragraph::new(rows.to_vec()), Rect { y: inside.y + 1, height: 2, ..inside });
+    } else {
+        let used = (first.width() as u16 + 2).min(inside.width);
+        let mut left = Rect { x: inside.x + used, width: inside.width - used, height: 1, ..inside };
+        for (text, line, _, look) in all.into_iter().rev() {
+            button(f, &mut app.buttons, look, &mut left, text, line);
+        }
+    }
+    f.render_widget(Paragraph::new(first), Rect { height: 1, ..inside });
 }
 
 fn streaming<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect) {
@@ -1061,7 +1101,7 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
             state.push(", didn't accept you yet".fg(t.dim));
         }
         if c.muted {
-            state.push(", muted".fg(t.dim));
+            state.push(if c.names { ", muted, except your name" } else { ", muted" }.fg(t.dim));
         }
         if let Some(time) = app.timers.get(&c.name).filter(|s| !s.is_empty()) {
             state.push(format!(", messages disappear after {time}").fg(t.dim));
@@ -1092,6 +1132,20 @@ fn talk<W: Write>(f: &mut Frame, app: &mut App<W>, area: Rect, lit: bool) {
         }
         inside.y += PICTURE.1 + 1;
         inside.height -= PICTURE.1 + 1;
+        let c = &app.chats[app.at];
+        let all = c.lines.iter().filter(|l| l.pinned).count();
+        if let Some(l) = c.lines.iter().rfind(|l| l.pinned) {
+            let who = if l.mine { "you" } else { app.name(&l.who) };
+            let more = if all > 1 { format!("  +{}", all - 1) } else { String::new() };
+            let room = (inside.width as usize).saturating_sub(8 + who.width() + 2 + more.width() + 1);
+            let row = Rect { height: 1, ..inside };
+            let text = cut(&l.text.replace('\x0b', " "), room);
+            let line = vec![" pinned ".fg(t.accent).bold(), format!("{who}: ").fg(t.dim), text.into(), more.fg(t.dim)];
+            f.render_widget(Paragraph::new(Line::from(line)), row);
+            app.buttons.push((row, if all > 1 { "/pins".into() } else { format!("hit! {}\t{}", c.name, l.id) }));
+            inside.y += 2;
+            inside.height -= 2;
+        }
     }
     let (width, high) = (inside.width as usize, inside.height as usize);
     let fit = Fit { width, read: size(app.option("text"), READ), tight: app.option("spacing") == "compact" };
@@ -1485,6 +1539,7 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
             true => 5 + (right.width < 90) as u16 + 2 * (right.height >= ROOMY) as u16,
             false => 3,
         },
+        _ if app.record.is_some() => if right.height >= 24 && right.width >= 75 { 5 } else { 3 },
         _ => 0,
     };
     let shown = match app.streaming() && right.width >= 44 {
@@ -1520,7 +1575,10 @@ pub fn draw<W: Write>(f: &mut Frame, app: &mut App<W>) {
     if app.page.is_some() || app.keys.is_some() {
         app.buttons.clear();
     }
-    calling(f, app, calls, shown > 0);
+    match app.call {
+        Some(_) if !app.ringing() => calling(f, app, calls, shown > 0),
+        _ => recording(f, app, calls),
+    }
     streaming(f, app, stream);
     menu(f, app, talks);
     if app.page.is_some() || app.keys.is_some() || app.view.is_some() {

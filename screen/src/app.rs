@@ -1,4 +1,4 @@
-use crate::config::{ACCENTS, ASKED, CALM, FOUND, HUGE, KEEP, LONG, QUALITY, SLOTS, SMALL, THEMES, WAVE};
+use crate::config::{ACCENTS, ASKED, CALM, CUT, FORWARD, FOUND, HUGE, KEEP, LONG, QUALITY, SLOTS, SMALL, THEMES, WAVE};
 use crate::emoji::EMOJI;
 use crate::picture::Way;
 use crate::{draw, picture, words};
@@ -38,6 +38,8 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("/get", 0, "save a file to ~/Downloads, the chosen or the last one"),
     ("/files", 0, "what happens with each kind of file"),
     ("/stop", 0, "stop the music"),
+    ("/record", 0, "a voice message for this chat. again sends it, off throws it away"),
+    ("/forward", 0, "send the chosen message or file, or the last one, to another chat"),
     ("/react", 0, "answer a message with an emoji, like /react heart"),
     ("/menu", 0, "what you can do here, same as ctrl+o"),
     ("/call", 2, "opens the call menu, or say i2p or direct"),
@@ -64,7 +66,9 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
     ("/clear", 0, "empty this chat here, saved messages are deleted, what waits is not sent"),
     ("/block", 1, "no more messages or calls from this person"),
     ("/unblock", 1, "undo that"),
-    ("/mute", 0, "no notifications from this chat, again to undo"),
+    ("/mute", 0, "no notifications from this chat, again to undo. /mute names: in a group, only when somebody writes your name"),
+    ("/pin", 0, "keep this chat at the top of your list, again to undo"),
+    ("/pins", 0, "the messages you pinned in this chat"),
     ("/picture", 0, "file, or off: your profile picture"),
     ("/split", 0, "two chats side by side, again to go back"),
     ("/bind", 0, "your own keys, like /bind f5 /mute"),
@@ -104,7 +108,7 @@ pub const SETTINGS: &[(&str, &str, &[&str], &str)] = &[
     ("seen", "tell when you read", &["off", "on"], "people see that you read their message"),
     ("history", "keep messages", &["off", "1 day", "1 week", "1 month", "3 months", "1 year", "last 500"], "how long, encrypted in your account file, at most the last 500 of each chat. older ones are deleted, here and in the file, but not for the people you write with. off deletes all saved ones"),
     ("previews", "titles for links", &["off", "i2p", "on"], "adds the title when you send a link. your computer asks that site for it, the people you write to don't. i2p: only for i2p sites. on: for every site, those outside i2p see your ip address, unless tor is on"),
-    ("microphone", "microphone", &[], "what you talk into, from the next call on"),
+    ("microphone", "microphone", &[], "what you talk into, from the next call or voice message on"),
     ("speakers", "speakers", &[], "where you hear the other side, from the next call on"),
     ("stun", "stun server", &[], "finds your ip address for direct calls. address:port, or default"),
     ("lock", "lock by itself", &["off", "5 minutes", "15 minutes", "1 hour"], "after that long without typing, not during a call. ctrl+l or /lock does it right away. your passphrase opens it again"),
@@ -144,6 +148,7 @@ const KEYS: &[(&str, &str)] = &[
     ("ctrl+y", "accept a call"),
     ("ctrl+x", "hang up, or decline"),
     ("ctrl+t", "your microphone off or on"),
+    ("ctrl+r", "record a voice message, again sends it, ctrl+x throws it away"),
     ("ctrl+l", "lock the screen"),
     ("ctrl+q", "quit"),
     ("tab", "completes commands, names and files"),
@@ -157,6 +162,7 @@ const KEYS: &[(&str, &str)] = &[
     ("esc", "vim keys, i goes back to typing"),
     ("j, k", "choose a message, enter opens its menu"),
     ("r, e, y, o", "reply, edit, copy, open its link or file"),
+    ("f, p", "forward it, pin it"),
     ("+", "react with an emoji"),
     ("x", "delete your message, for them too"),
     ("g, G", "oldest, newest"),
@@ -189,6 +195,8 @@ pub struct Entry {
     stale: bool,
     pub id: String,
     pub edited: bool,
+    pub named: bool,
+    pub pinned: bool,
     pub kind: String,
     pub link: u64,
     pub reacts: Vec<(String, String)>,
@@ -221,6 +229,9 @@ pub struct Chat {
     pub scroll: usize,
     pub pick: Option<usize>,
     pub muted: bool,
+    pub names: bool,
+    pub called: usize,
+    pub pin: u64,
     draft: Vec<char>,
 }
 
@@ -270,6 +281,14 @@ pub struct Call {
     pub lost: u8,
     pub you: VecDeque<u8>,
     pub them: VecDeque<u8>,
+}
+
+#[derive(Default)]
+pub struct Record {
+    pub who: String,
+    pub state: String,
+    pub seconds: u64,
+    pub wave: VecDeque<u8>,
 }
 
 #[derive(Default)]
@@ -378,6 +397,9 @@ pub struct App<W: Write = UnixStream> {
     pub seen: (Rect, Vec<(usize, Range<usize>)>),
     pub hold: Option<[(usize, usize, usize); 2]>,
     pub call: Option<Call>,
+    pub record: Option<Record>,
+    carry: (u64, String),
+    aliases: HashMap<String, String>,
     pub share: String,
     pub stream: Stream,
     pub sheet: Option<Sheet>,
@@ -527,6 +549,9 @@ impl<W: Write> App<W> {
             seen: (Rect::ZERO, Vec::new()),
             hold: None,
             call: None,
+            record: None,
+            carry: Default::default(),
+            aliases: HashMap::new(),
             share: String::new(),
             stream: Stream::default(),
             sheet: None,
@@ -637,7 +662,7 @@ impl<W: Write> App<W> {
             "1 hour" => 60,
             _ => return None,
         };
-        self.call.is_none().then_some(minutes * 60)
+        (self.call.is_none() && self.record.as_ref().is_none_or(|r| r.state == "kept")).then_some(minutes * 60)
     }
 
     pub fn lock(&mut self) {
@@ -818,7 +843,103 @@ impl<W: Write> App<W> {
             self.chats.push(old.unwrap_or_else(|| Chat { name: name.into(), ..Default::default() }));
         }
         self.chats[at].group |= group;
-        at
+        if self.chats[at].pin == 0 {
+            return at;
+        }
+        self.settle();
+        self.chats.iter().position(|c| c.name == name).unwrap_or(0)
+    }
+
+    fn settle(&mut self) {
+        let old = [Some(self.at), Some(self.before), self.beside].map(|i| i.and_then(|i| self.chats.get(i)).map(|c| c.name.clone()));
+        self.chats[1..].sort_by_key(|c| (c.pin == 0, c.pin));
+        let [at, before, beside] = old.map(|n| self.chats.iter().position(|c| Some(&c.name) == n.as_ref()));
+        (self.at, self.before, self.beside) = (at.unwrap_or(0), before.unwrap_or(0), beside);
+    }
+
+    pub fn mine(&self, c: &Chat) -> Vec<&str> {
+        match c.public {
+            true => self.aliases.get(&c.name).map(|n| n.as_str()).into_iter().collect(),
+            false => vec![short(&self.me), self.option("nick")],
+        }
+    }
+
+    fn pinned(&mut self) {
+        let Some(l) = self.wanted(|l| !l.note && !l.id.is_empty() && !l.waiting()) else {
+            self.status = "there is no message to pin here".into();
+            return;
+        };
+        let (who, mine, id, on) = (l.who.clone(), l.mine, l.id.clone(), !l.pinned);
+        let c = &mut self.chats[self.at];
+        for l in c.lines.iter_mut().filter(|l| l.id == id && l.mine == mine && l.who == who) {
+            l.pinned = on;
+        }
+        let from = if who == c.name { "" } else { &who };
+        let s = format!("{} {}\t{from}\t{}\t{id}", if on { "/mark" } else { "/unmark" }, c.name, mine as u8);
+        self.tell(&s);
+        self.status = match on {
+            true if self.option("history") == "off" => "pinned until you quit, messages are not saved",
+            true => "pinned, only you see that",
+            false => "not pinned anymore",
+        }
+        .into();
+    }
+
+    fn pins(&mut self) {
+        let c = &self.chats[self.at];
+        let show = |l: &Entry| {
+            let who = if l.mine { "you" } else { self.name(&l.who) };
+            item(who.to_string(), l.text.replace('\x0b', " "), format!("hit! {}\t{}", c.name, l.id))
+        };
+        let list: Vec<Item> = c.lines.iter().rev().filter(|l| l.pinned).map(show).collect();
+        match list.is_empty() {
+            true => self.status = "nothing is pinned in this chat. right click a message, or p".into(),
+            false => self.sheet = Some(Sheet { title: "pinned messages".into(), list, ..Default::default() }),
+        }
+    }
+
+    fn forward(&mut self, to: &str) {
+        let Some(l) = self.wanted(|l| !l.note && !l.waiting() && l.state != "not sent") else {
+            self.status = "there is no message to forward here".into();
+            return;
+        };
+        if l.link == 0 && (l.text.len() > FORWARD || l.text.ends_with(CUT)) {
+            self.status = "not forwarded, this message is too long".into();
+            return;
+        }
+        self.carry = (l.link, l.text.clone());
+        let to = to.to_ascii_lowercase();
+        if self.chats.iter().skip(1).any(|c| c.name == to) {
+            return self.carry(&to, false);
+        } else if !to.is_empty() {
+            self.status = format!("no chat with {to} in your list, open it first");
+            return;
+        }
+        let all = self.chats.iter().skip(1).map(|c| item(self.name(&c.name).to_string(), c.name.clone(), format!("carry {}", c.name)));
+        self.sheet = Some(Sheet { title: "forward to".into(), list: all.collect(), ..Default::default() });
+    }
+
+    fn carry(&mut self, to: &str, sure: bool) {
+        let name = self.name(to).to_string();
+        let open = self.bare.get(to) == Some(&'2') || self.chats.iter().any(|c| c.name == to && c.public);
+        let (link, text) = &self.carry;
+        let s = match link {
+            0 if open && !sure => {
+                let ask = format!("forward it to {name} without encryption?");
+                let about = "that chat is not encrypted, others can read it there".into();
+                let list = vec![item("not now", "", "keep"), item("forward anyway", "", format!("carry! {to}"))];
+                self.sheet = Some(Sheet { title: "no encryption".into(), ask, about, at: 0, list });
+                return;
+            }
+            0 => format!("{to} {text}"),
+            _ if open => {
+                self.status = format!("not forwarded, the chat with {name} is not encrypted and the key of the file would be readable");
+                return;
+            }
+            n => format!("/forward {to} {n}"),
+        };
+        self.tell(&s);
+        self.status = format!("forwarded to {name}");
     }
 
     fn shut(&mut self, at: usize) -> Chat {
@@ -830,6 +951,12 @@ impl<W: Write> App<W> {
     fn part(&mut self, line: &str) {
         let asked: usize = self.asking.iter().map(|c| c.lines.len()).sum();
         let new = asked + self.chats.iter().skip(1).map(|c| c.unread).sum::<usize>();
+        if self.record.is_some() {
+            let about = "leaving throws it away. /record sends it".into();
+            let list = vec![item("stay", "", "keep"), item("leave", "", line)];
+            self.sheet = Some(Sheet { title: "leave now?".into(), ask: "your voice message was not sent yet".into(), about, at: 0, list });
+            return;
+        }
         if new == 0 || self.option("history") != "off" {
             return self.act(line);
         }
@@ -865,12 +992,12 @@ impl<W: Write> App<W> {
         self.sheet = Some(Sheet { title: "found".into(), list: all.into_iter().map(|a| a.1).collect(), ..Default::default() });
     }
 
-    fn reveal(&mut self, name: &str, id: &str) {
+    fn reveal(&mut self, name: &str, id: &str, pinned: bool) {
         let at = self.open(name, false);
         self.go(at);
         let (width, high) = self.size;
         let c = &mut self.chats[at];
-        let Some(p) = c.lines.iter().position(|l| l.id == id).filter(|_| width.width > 0) else { return };
+        let Some(p) = c.lines.iter().position(|l| l.id == id && (l.pinned || !pinned)).filter(|_| width.width > 0) else { return };
         c.pick = Some(p);
         c.scroll = (draw::total(c, width) - draw::tops(c, width)[p]).saturating_sub(high / 2 + 1);
         self.mode = Mode::Normal;
@@ -924,6 +1051,8 @@ impl<W: Write> App<W> {
             c.pick = c.pick.filter(|p| !gone[*p]).map(before);
             let new = (0..c.lines.len()).rev().filter(|&i| c.lines[i].news()).take(c.unread);
             c.unread -= new.filter(|&i| gone[i]).count();
+            let left = (0..c.lines.len()).rev().filter(|&i| c.lines[i].news() && !gone[i]).take(c.unread);
+            c.called = left.filter(|&i| c.lines[i].named).count();
             self.hold = None;
             if at == self.at && self.edit.as_ref().is_some_and(|e| c.lines.iter().zip(&gone).any(|(l, g)| *g && l.mine && l.id == e.0)) {
                 (self.input, self.cursor) = (self.edit.take().map(|e| e.1).unwrap_or_default(), 0);
@@ -943,7 +1072,7 @@ impl<W: Write> App<W> {
         if c.unread == 0 || !self.focus {
             return;
         }
-        c.unread = 0;
+        (c.unread, c.called) = (0, 0);
         if self.at > 0 {
             let s = format!("/seen {}", c.name);
             self.tell(&s);
@@ -999,6 +1128,7 @@ impl<W: Write> App<W> {
             c.mark = None;
             c.scroll = 0;
         }
+        let named = line.named;
         let held = c.scroll > 0 && self.size.0.width > 0 && !line.mine;
         c.lines.push(line);
         if held {
@@ -1012,7 +1142,9 @@ impl<W: Write> App<W> {
         }
         if counts {
             c.unread += 1;
-            if c.unread == 1 && !c.muted {
+            c.called += named as usize;
+            let first = named && c.called == 1;
+            if if c.muted { first && c.names } else { first || c.unread == 1 } {
                 self.ring(false);
             }
             if at == self.at {
@@ -1048,10 +1180,31 @@ impl<W: Write> App<W> {
             ["a", who, name] => {
                 self.names.insert(who.into(), name.into());
             }
-            ["u", who] => {
+            ["u", who, how] => {
                 for c in self.chats.iter_mut().filter(|c| c.name == who) {
-                    c.muted = true;
+                    (c.muted, c.names) = (true, how == "2");
                 }
+            }
+            ["#", who, name] => {
+                self.aliases.insert(who.into(), name.into());
+            }
+            ["^", who, n] => {
+                for c in self.chats.iter_mut().chain(&mut self.closed).filter(|c| c.name == who) {
+                    c.pin = n.parse().unwrap_or(0);
+                }
+                self.settle();
+            }
+            ["&", who, state, seconds, level] => {
+                let mut r = self.record.take().filter(|r| r.who == who).unwrap_or_default();
+                if state.is_empty() {
+                    return;
+                }
+                (r.who, r.state, r.seconds) = (who.into(), state.into(), seconds.parse().unwrap_or(0));
+                r.wave.push_back(level.parse().unwrap_or(0).min(7));
+                if r.wave.len() > WAVE {
+                    r.wave.pop_front();
+                }
+                self.record = Some(r);
             }
             ["b", who, name] => {
                 let name: String = name.trim().chars().take(64).collect();
@@ -1165,6 +1318,7 @@ impl<W: Write> App<W> {
             ["+", who, n] => {
                 for c in self.chats.iter_mut().skip(1).filter(|c| c.name == who) {
                     c.unread = n.parse().unwrap_or(0).min(c.lines.iter().filter(|l| l.news()).count());
+                    c.called = c.lines.iter().rev().filter(|l| l.news()).take(c.unread).filter(|l| l.named).count();
                 }
             }
             ["-", who] => {
@@ -1225,12 +1379,14 @@ impl<W: Write> App<W> {
                 }
                 let (id, old, kind, link) = std::mem::take(&mut self.next);
                 let text = match text.char_indices().nth(LONG) {
-                    Some((end, _)) => format!("{}\x0b(too long, the rest is not shown)", &text[..end]),
+                    Some((end, _)) => format!("{}{CUT}", &text[..end]),
                     None => text.into(),
                 };
                 let line = Entry {
                     id: if old.is_empty() { id } else { old.clone() },
                     edited: flags & 16 > 0,
+                    named: flags & 64 > 0,
+                    pinned: flags & 128 > 0,
                     kind,
                     link,
                     time: time.into(),
@@ -1732,13 +1888,34 @@ impl<W: Write> App<W> {
             }
             "/clear" => self.say("open a chat first"),
             "/block" if rest.is_empty() && (self.at == 0 || self.chats[self.at].group) => self.say("use: /block name@server"),
+            "/mute" if rest == "names" && !self.chats[self.at].group => self.say("that only works in a group"),
             "/mute" if self.at > 0 => {
                 let c = &mut self.chats[self.at];
-                c.muted = !c.muted;
-                let (muted, name) = (c.muted, c.name.clone());
-                self.tell(&format!("{} {name}", if muted { "/mute" } else { "/unmute" }));
-                self.say(if muted { "muted, calls still ring" } else { "not muted anymore" });
+                c.names = rest == "names";
+                c.muted = c.names || !c.muted;
+                let (muted, names, name) = (c.muted, c.names, c.name.clone());
+                self.tell(&format!("{} {name}{}", if muted { "/mute" } else { "/unmute" }, if names { " 2" } else { "" }));
+                self.say(match muted {
+                    _ if names => "muted, except when somebody writes your name or answers you",
+                    true => "muted, calls still ring",
+                    false => "not muted anymore",
+                });
             }
+            "/pin" if self.at > 0 => {
+                let n = self.chats.iter().chain(&self.closed).map(|c| c.pin).max().unwrap_or(0) + 1;
+                let c = &mut self.chats[self.at];
+                c.pin = if c.pin > 0 { 0 } else { n };
+                let s = if c.pin > 0 { format!("/pin {} {n}", c.name) } else { format!("/unpin {}", c.name) };
+                self.status = if c.pin > 0 { "pinned, this chat stays at the top" } else { "not pinned anymore" }.into();
+                self.tell(&s);
+                self.settle();
+            }
+            "/pin" | "/pins" if self.at == 0 => self.say("open a chat first"),
+            "/pins" => self.pins(),
+            "/forward" => self.forward(rest),
+            "/record" if rest == "off" || (rest.is_empty() && self.record.is_some()) => self.tell(line.trim_end()),
+            "/record" if self.at > 0 => self.tell(&format!("/record {}", self.chats[self.at].name)),
+            "/record" => self.say("open a chat first, then /record"),
             "/mute" => self.say("open a chat first"),
             "/name" => self.say("open a chat first, then /name bob"),
             "/theme" => match THEMES.iter().position(|t| t.name == rest) {
@@ -1833,7 +2010,9 @@ impl<W: Write> App<W> {
                 if cmd == "/leave" {
                     let name = if here { self.chats[self.at].name.clone() } else { first.to_lowercase() };
                     if let Some(at) = self.chats.iter().skip(1).position(|c| c.name == name && c.group) {
-                        self.shut(at + 1);
+                        if self.shut(at + 1).pin > 0 {
+                            self.tell(&format!("/unpin {name}"));
+                        }
                         self.tell(&format!("/clear {name}"));
                     }
                 }
@@ -1917,12 +2096,20 @@ impl<W: Write> App<W> {
         if !c.public {
             add("devices", "compare and verify them", "/verify");
             add("send a file", "tab completes the path", "/send ");
+            add("voice message", "ctrl+r, again sends it", "/record");
         }
         add("side by side", "with another chat, alt+s", "/split");
         if !c.public {
             add("disappearing messages", "like 1 day, or off", "/timer ");
         }
+        add(if c.pin > 0 { "unpin" } else { "pin" }, "at the top of your list", "/pin");
+        if c.lines.iter().any(|l| l.pinned) {
+            add("pinned messages", "", "/pins");
+        }
         add(if c.muted { "unmute" } else { "mute" }, "no notifications from here", "/mute");
+        if c.group && !c.names {
+            add("only my name", "muted, until somebody writes it", "/mute names");
+        }
         if c.group {
             add("leave", "enter again to do it", "/leave ");
         } else {
@@ -1955,6 +2142,12 @@ impl<W: Write> App<W> {
         list.push(item("reply", "quotes it", "reply"));
         if !l.fixed() {
             list.push(item("react", "with an emoji", "/react"));
+        }
+        if !l.waiting() && l.state != "not sent" {
+            list.push(item("forward", "to another chat", "/forward"));
+        }
+        if !l.waiting() && !l.id.is_empty() {
+            list.push(item(if l.pinned { "unpin" } else { "pin" }, "at the top of this chat, only you see it", "mark"));
         }
         if l.link == 0 {
             list.push(item("copy", "the whole text", "copy"));
@@ -2028,7 +2221,7 @@ impl<W: Write> App<W> {
     }
 
     pub fn title(&self) -> String {
-        let new: usize = self.chats.iter().filter(|c| !c.muted).map(|c| c.unread).sum();
+        let new: usize = self.chats.iter().filter(|c| !c.muted || (c.names && c.called > 0)).map(|c| c.unread).sum();
         match &self.call {
             _ if self.hidden() => "clove".into(),
             Some(_) if self.ringing() => "clove, incoming call".into(),
@@ -2044,6 +2237,7 @@ impl<W: Write> App<W> {
             "reply" => self.reply(),
             "copy" => self.copy(),
             "link" => self.follow(),
+            "mark" => self.pinned(),
             "quit" => self.quit = true,
             "drop" => {
                 if let Some(letter) = self.picked().filter(|l| l.waiting()).map(|l| l.letter) {
@@ -2065,6 +2259,13 @@ impl<W: Write> App<W> {
                     self.tell(&format!("/plain {s}"));
                 } else if let Some(s) = line.strip_prefix("older ") {
                     self.tell(&format!("/older {s}"));
+                } else if let Some(s) = line.strip_prefix("carry ") {
+                    self.carry(s, false);
+                    if self.sheet.is_some() {
+                        return;
+                    }
+                } else if let Some(s) = line.strip_prefix("carry! ") {
+                    self.carry(s, true);
                 } else if let Some(n) = line.strip_prefix("view ") {
                     self.tell(&format!("/view {n}"));
                 } else if let Some(n) = line.strip_prefix("save ") {
@@ -2081,7 +2282,9 @@ impl<W: Write> App<W> {
                 } else if let Some(s) = line.strip_prefix("quit ") {
                     self.tell(s);
                 } else if let Some((name, id)) = line.strip_prefix("hit ").and_then(|s| s.split_once('\t')) {
-                    self.reveal(name, id);
+                    self.reveal(name, id, false);
+                } else if let Some((name, id)) = line.strip_prefix("hit! ").and_then(|s| s.split_once('\t')) {
+                    self.reveal(name, id, true);
                 }
             }
         }
@@ -2221,7 +2424,10 @@ impl<W: Write> App<W> {
             let chats = self.chats[1..].iter().map(|c| c.name.as_str());
             let c = &self.chats[self.at];
             let people = c.lines.iter().filter(|l| c.group && !l.mine && !l.note).map(|l| self.name(&l.who).trim_start_matches(if c.public { "~" } else { "" }));
-            let mut found: Vec<String> = people.chain(chats).filter(|n| n.starts_with(&word)).map(|n| format!("{n} ")).collect();
+            let full = |l: &Entry| if c.public { l.who.trim_start_matches('~').to_string() } else { short(&l.who).into() };
+            let called = c.lines.iter().filter(|l| c.group && word.starts_with('@') && !l.mine && !l.note).map(|l| format!("@{} ", full(l)));
+            let called: Vec<String> = called.filter(|n| n.starts_with(&word)).collect();
+            let mut found: Vec<String> = people.chain(chats).filter(|n| n.starts_with(&word)).map(|n| format!("{n} ")).chain(called).collect();
             found.sort();
             found.dedup();
             (word, found)
@@ -2472,6 +2678,7 @@ impl<W: Write> App<W> {
             KeyCode::Char('y') if ctrl && self.ringing() => self.run("/answer"),
             KeyCode::Char('x') if ctrl && self.call.is_some() => self.run("/hangup"),
             KeyCode::Char('t') if ctrl && self.call.is_some() => self.run("/mic"),
+            KeyCode::Char('x') if ctrl && self.record.is_some() => self.run("/record off"),
             _ if self.sheet.is_some() => self.sheet(code),
             _ if self.view.is_some() => self.leaf(code),
             _ if self.keys.is_some() => self.choose(code),
@@ -2483,6 +2690,7 @@ impl<W: Write> App<W> {
                 self.mode = Mode::Jump;
             }
             KeyCode::Char('o') if ctrl => self.sheet = Some(self.actions()),
+            KeyCode::Char('r') if ctrl && matches!(self.mode, Mode::Insert | Mode::Normal) => self.run("/record"),
             KeyCode::Char('a') if with.contains(KeyModifiers::ALT) => self.unread(),
             KeyCode::Char('s') if with.contains(KeyModifiers::ALT) => match self.beside {
                 Some(at) => self.go(at),
@@ -2684,6 +2892,8 @@ impl<W: Write> App<W> {
             KeyCode::Char('x') => self.unsend(),
             KeyCode::Char('o') => self.follow(),
             KeyCode::Char('+') => self.react(""),
+            KeyCode::Char('f') => self.forward(""),
+            KeyCode::Char('p') => self.pinned(),
             KeyCode::Char('g') => {
                 self.chats[self.at].pick = None;
                 self.scroll(isize::MAX);

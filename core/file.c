@@ -38,7 +38,7 @@ static char peer[256], shown[256], remote[64], service[256], *held;
 static char extra[2 * TITLE + 32];
 static size_t pending;
 static long long size, full, limit;
-static int naked;
+static int naked, arrived;
 static int source = -1, news = -1, state, looking, getting, outside;
 static time_t asked;
 static pid_t worker;
@@ -728,12 +728,18 @@ release(void)
 }
 
 static void
-hurry(void)
+late(void)
 {
 	if (state && !worker && time(NULL) - asked > PATIENCE) {
 		ui_note(shown, "not sent, the server did not answer");
 		finish();
 	}
+}
+
+static void
+hurry(void)
+{
+	late();
 	if (!held)
 		return;
 	kill(worker, SIGKILL);
@@ -782,28 +788,30 @@ file_preview(const char *to, const char *text)
 	return 1;
 }
 
-void
-file_send(const char *to, const char *path)
+int
+file_busy(void)
 {
-	const char *home = getenv("HOME"), *dot, *base;
+	late();
+	return (worker && !held) || state;
+}
+
+int
+file_done(void)
+{
+	return arrived;
+}
+
+static void
+offer(const char *to, const char *base)
+{
+	const char *dot;
 	unsigned char r[8];
-	char full[4096];
 	struct stat st;
 	size_t i;
 
-	hurry();
-	if (worker || state) {
-		ui_note("", "another file is still on its way");
-		return;
-	}
-	finish();
+	arrived = 0;
 	naked = omemo_clear(to);
-	if (!strncmp(path, "~/", 2) && home)
-		snprintf(full, sizeof full, "%s%s", home, path + 1);
-	else
-		snprintf(full, sizeof full, "%s", path);
-	if ((source = open(full, O_RDONLY | O_NONBLOCK)) < 0 || fstat(source, &st) ||
-	    !S_ISREG(st.st_mode) || !st.st_size) {
+	if (source < 0 || fstat(source, &st) || !S_ISREG(st.st_mode) || !st.st_size) {
 		ui_note("", "can't read that file, or it is empty");
 		finish();
 		return;
@@ -814,7 +822,6 @@ file_send(const char *to, const char *path)
 	}
 	strcpy(peer, to);
 	size = st.st_size;
-	base = strrchr(full, '/') ? strrchr(full, '/') + 1 : full;
 	snprintf(shown, sizeof shown, "%.255s", base);
 	for (i = 0; i < sizeof r; i++)
 		sprintf(remote + 2 * i, "%02x", r[i]);
@@ -830,6 +837,38 @@ file_send(const char *to, const char *path)
 	} else {
 		finish();
 	}
+}
+
+int
+file_voice(const char *to, int fd, const char *name)
+{
+	hurry();
+	finish();
+	if (lseek(fd, 0, SEEK_SET) < 0)
+		return 0;
+	source = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+	offer(to, name);
+	return state != NONE;
+}
+
+void
+file_send(const char *to, const char *path)
+{
+	const char *home = getenv("HOME");
+	char full[4096];
+
+	hurry();
+	if (worker || state) {
+		ui_note("", "another file is still on its way");
+		return;
+	}
+	finish();
+	if (!strncmp(path, "~/", 2) && home)
+		snprintf(full, sizeof full, "%s%s", home, path + 1);
+	else
+		snprintf(full, sizeof full, "%s", path);
+	source = open(full, O_RDONLY | O_NONBLOCK);
+	offer(to, strrchr(full, '/') ? strrchr(full, '/') + 1 : full);
 }
 
 int
@@ -995,8 +1034,10 @@ file_tick(void)
 				snprintf(line, sizeof line, "%s\n%s", s + 1, name);
 			if (!omemo_send(peer, line))
 				ui_note(shown, "sent to the server, but that is no address");
-			else
+			else {
+				arrived = 1;
 				ui_note(shown, "sent");
+			}
 		} else if (*s == '=') {
 			snprintf(line, sizeof line, "saved as %s", s + 1);
 			ui_note(shown, line);
@@ -1029,6 +1070,9 @@ file_stop(void)
 		return;
 	kill(worker, SIGTERM);
 	waitpid(worker, NULL, 0);
+	close(news);
+	news = -1;
+	pending = 0;
 	if (getting && place(dir, sizeof dir)) {
 		snprintf(tmp, sizeof tmp, "%s/.clove-%ld.part", dir, (long)worker);
 		unlink(tmp);
